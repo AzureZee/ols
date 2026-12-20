@@ -117,7 +117,7 @@ resolver_type_switch_completion_from_call_result :: proc(t: ^testing.T) {
 		main :: proc() {
 			switch v in get_choice() {
 			case int:
-			case {*}
+			case str{*}
 			}
 		}
 		`,
