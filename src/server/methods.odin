@@ -110,6 +110,9 @@ append_method_completion :: proc(
 			// For typed values, check if it's a builtin type
 			pkg  = symbol.pkg if !is_builtin_type_name(symbol.name) else "$builtin",
 		}
+		if method.pkg != "$builtin" && method.name != "" {
+			method = resolve_method_key_for_name(&indexer.index.collection, method.pkg, method.name)
+		}
 		collect_methods(
 			ast_context,
 			position_context,
@@ -163,6 +166,8 @@ collect_methods :: proc(
 	replace_range: common.Range,
 	results: ^[dynamic]CompletionResult,
 ) {
+	resolve_method_aliases(&indexer.index.collection)
+
 	for k, v in indexer.index.collection.packages {
 		symbols, ok := &v.methods[method]
 		if !ok {
@@ -170,7 +175,11 @@ collect_methods :: proc(
 		}
 
 		for &symbol in symbols {
-			if should_skip_private_symbol(symbol, ast_context.current_package, ast_context.uri) {
+			// A proc group may have been indexed after its members.
+			if symbol.name in v.proc_group_members {
+				continue
+			}
+			if should_skip_private_symbol(symbol, ast_context.document_package, ast_context.uri) {
 				continue
 			}
 			resolve_unresolved_symbol(ast_context, &symbol)
@@ -206,6 +215,40 @@ collect_methods :: proc(
 }
 
 @(private = "file")
+append_method_completion_item :: proc(
+	ast_context: ^AstContext,
+	symbol: ^Symbol,
+	receiver: string,
+	references, dereferences: string,
+	has_additional_args: bool,
+	remove_edit: []TextEdit,
+	replace_range: common.Range,
+	results: ^[dynamic]CompletionResult,
+) {
+	new_text := build_method_call_text(
+		ast_context,
+		symbol,
+		receiver,
+		references,
+		dereferences,
+		has_additional_args,
+	)
+
+	item := CompletionItem {
+		label = symbol.name,
+		kind = symbol_type_to_completion_kind(symbol.type),
+		detail = get_short_signature(ast_context, symbol^),
+		additionalTextEdits = remove_edit,
+		textEdit = TextEdit{newText = new_text, range = replace_range},
+		insertTextFormat = .Snippet,
+		InsertTextMode = .adjustIndentation,
+		documentation = construct_symbol_docs(symbol^),
+	}
+
+	append(results, CompletionResult{completion_item = item})
+}
+
+@(private = "file")
 add_proc_method_completion :: proc(
 	ast_context: ^AstContext,
 	position_context: ^DocumentPositionContext,
@@ -229,27 +272,17 @@ add_proc_method_completion :: proc(
 
 	references, dereferences := compute_pointer_adjustments(first_arg_pointers, pointers)
 
-	new_text := build_method_call_text(
+	append_method_completion_item(
 		ast_context,
 		symbol,
 		receiver,
 		references,
 		dereferences,
 		proc_total_arg_count(value) > 1,
+		remove_edit,
+		replace_range,
+		results,
 	)
-
-	item := CompletionItem {
-		label = symbol.name,
-		kind = symbol_type_to_completion_kind(symbol.type),
-		detail = get_short_signature(ast_context, symbol^),
-		additionalTextEdits = remove_edit,
-		textEdit = TextEdit{newText = new_text, range = replace_range},
-		insertTextFormat = .Snippet,
-		InsertTextMode = .adjustIndentation,
-		documentation = construct_symbol_docs(symbol^),
-	}
-
-	append(results, CompletionResult{completion_item = item})
 }
 
 @(private = "file")
@@ -304,20 +337,17 @@ add_proc_group_method_completion :: proc(
 		}
 	}
 
-	new_text := build_method_call_text(ast_context, symbol, receiver, references, dereferences, has_additional_args)
-
-	item := CompletionItem {
-		label = symbol.name,
-		kind = symbol_type_to_completion_kind(symbol.type),
-		detail = get_short_signature(ast_context, symbol^),
-		additionalTextEdits = remove_edit,
-		textEdit = TextEdit{newText = new_text, range = replace_range},
-		insertTextFormat = .Snippet,
-		InsertTextMode = .adjustIndentation,
-		documentation = construct_symbol_docs(symbol^),
-	}
-
-	append(results, CompletionResult{completion_item = item})
+	append_method_completion_item(
+		ast_context,
+		symbol,
+		receiver,
+		references,
+		dereferences,
+		has_additional_args,
+		remove_edit,
+		replace_range,
+		results,
+	)
 }
 
 @(private = "file")

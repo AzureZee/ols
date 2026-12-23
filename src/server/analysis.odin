@@ -96,6 +96,20 @@ make_ast_context :: proc(
 	return ast_context
 }
 
+make_document_ast_context :: proc(
+	document: ^Document,
+	allocator := context.temp_allocator,
+) -> AstContext {
+	return make_ast_context(
+		document.ast,
+		document.imports,
+		document.package_name,
+		document.uri.uri,
+		document.fullpath,
+		allocator,
+	)
+}
+
 add_using :: proc(ast_context: ^AstContext, using_name: string, pkg_name: string) {
 	for u in ast_context.usings {
 		if u.alias == using_name {
@@ -511,205 +525,140 @@ is_symbol_same_typed :: proc(ast_context: ^AstContext, a, b: Symbol, flags: ast.
 		return a.name == b.name && a.pkg == b.pkg
 	case SymbolSliceValue:
 		b_value := b.value.(SymbolSliceValue)
-
-		a_symbol: Symbol
-		b_symbol: Symbol
-		ok: bool
-
-		set_ast_package_from_symbol_scoped(ast_context, a)
-
-		a_symbol, ok = resolve_type_expression(ast_context, a_value.expr)
-
-		if !ok {
+		a_symbol, b_symbol, pair_ok := resolve_symbol_type_pair(
+			ast_context,
+			a,
+			b,
+			a_value.expr,
+			b_value.expr,
+		)
+		if !pair_ok {
 			return false
 		}
-
-		set_ast_package_from_symbol_scoped(ast_context, b)
-
-		b_symbol, ok = resolve_type_expression(ast_context, b_value.expr)
-
-		if !ok {
-			return false
-		}
-
 		a_is_soa := .Soa in a_symbol.flags
-		b_is_soa := .Soa in a_symbol.flags
-
+		b_is_soa := .Soa in b_symbol.flags
 		return is_symbol_same_typed(ast_context, a_symbol, b_symbol) && a_is_soa == b_is_soa
 	case SymbolFixedArrayValue:
 		b_value := b.value.(SymbolFixedArrayValue)
 		if !are_same_size(ast_context, a_value.len, b_value.len) {
 			return false
 		}
-
-		a_symbol: Symbol
-		b_symbol: Symbol
-		ok: bool
-
-		set_ast_package_from_symbol_scoped(ast_context, a)
-
-		a_symbol, ok = resolve_type_expression(ast_context, a_value.expr)
-
-		if !ok {
+		a_symbol, b_symbol, pair_ok := resolve_symbol_type_pair(
+			ast_context,
+			a,
+			b,
+			a_value.expr,
+			b_value.expr,
+		)
+		if !pair_ok {
 			return false
 		}
-
-		set_ast_package_from_symbol_scoped(ast_context, b)
-
-		b_symbol, ok = resolve_type_expression(ast_context, b_value.expr)
-
-		if !ok {
-			return false
-		}
-
 		return is_symbol_same_typed(ast_context, a_symbol, b_symbol)
 	case SymbolMultiPointerValue:
 		b_value := b.value.(SymbolMultiPointerValue)
-
-		a_symbol: Symbol
-		b_symbol: Symbol
-		ok: bool
-
-		set_ast_package_from_symbol_scoped(ast_context, a)
-
-		a_symbol, ok = resolve_type_expression(ast_context, a_value.expr)
-
-		if !ok {
+		a_symbol, b_symbol, pair_ok := resolve_symbol_type_pair(
+			ast_context,
+			a,
+			b,
+			a_value.expr,
+			b_value.expr,
+		)
+		if !pair_ok {
 			return false
 		}
-
-		set_ast_package_from_symbol_scoped(ast_context, b)
-
-		b_symbol, ok = resolve_type_expression(ast_context, b_value.expr)
-
-		if !ok {
-			return false
-		}
-
 		return is_symbol_same_typed(ast_context, a_symbol, b_symbol)
 	case SymbolDynamicArrayValue:
 		b_value := b.value.(SymbolDynamicArrayValue)
-
-		a_symbol: Symbol
-		b_symbol: Symbol
-		ok: bool
-
-		set_ast_package_from_symbol_scoped(ast_context, a)
-
-		a_symbol, ok = resolve_type_expression(ast_context, a_value.expr)
-
-		if !ok {
+		a_symbol, b_symbol, pair_ok := resolve_symbol_type_pair(
+			ast_context,
+			a,
+			b,
+			a_value.expr,
+			b_value.expr,
+		)
+		if !pair_ok {
 			return false
 		}
-
-		set_ast_package_from_symbol_scoped(ast_context, b)
-
-		b_symbol, ok = resolve_type_expression(ast_context, b_value.expr)
-
-		if !ok {
-			return false
-		}
-
 		a_is_soa := .Soa in a_symbol.flags
-		b_is_soa := .Soa in a_symbol.flags
-
+		b_is_soa := .Soa in b_symbol.flags
 		if a_is_soa != b_is_soa {
 			return false
 		}
 
 		a_is_fix_cap := a_value.cap != nil
 		b_is_fix_cap := b_value.cap != nil
-
 		if a_is_fix_cap != b_is_fix_cap {
 			return false
 		}
-
 		if !a_is_fix_cap {
 			return is_symbol_same_typed(ast_context, a_symbol, b_symbol)
 		}
-
 		return are_same_size(ast_context, a_value.cap, b_value.cap)
-
 	case SymbolMapValue:
 		b_value := b.value.(SymbolMapValue)
-
-		a_key_symbol: Symbol
-		b_key_symbol: Symbol
-		a_value_symbol: Symbol
-		b_value_symbol: Symbol
-		ok: bool
-
-		set_ast_package_from_symbol_scoped(ast_context, a)
-
-		a_key_symbol, ok = resolve_type_expression(ast_context, a_value.key)
-
-		if !ok {
-			return false
-		}
-
-		set_ast_package_from_symbol_scoped(ast_context, b)
-
-		b_key_symbol, ok = resolve_type_expression(ast_context, b_value.key)
-
-		if !ok {
-			return false
-		}
-
-		set_ast_package_from_symbol_scoped(ast_context, a)
-
-
-		a_value_symbol, ok = resolve_type_expression(ast_context, a_value.value)
-
-		if !ok {
-			return false
-		}
-
-		set_ast_package_from_symbol_scoped(ast_context, b)
-
-		b_value_symbol, ok = resolve_type_expression(ast_context, b_value.value)
-
-		if !ok {
-			return false
-		}
-
-		return(
-			is_symbol_same_typed(ast_context, a_key_symbol, b_key_symbol) &&
-			is_symbol_same_typed(ast_context, a_value_symbol, b_value_symbol) \
+		a_key_symbol, b_key_symbol, key_ok := resolve_symbol_type_pair(
+			ast_context,
+			a,
+			b,
+			a_value.key,
+			b_value.key,
 		)
+		if !key_ok {
+			return false
+		}
+		a_value_symbol, b_value_symbol, value_ok := resolve_symbol_type_pair(
+			ast_context,
+			a,
+			b,
+			a_value.value,
+			b_value.value,
+		)
+		if !value_ok {
+			return false
+		}
+		return is_symbol_same_typed(ast_context, a_key_symbol, b_key_symbol) &&
+		       is_symbol_same_typed(ast_context, a_value_symbol, b_value_symbol)
 	case SymbolMatrixValue:
 		b_value := b.value.(SymbolMatrixValue)
 		if !are_same_size(ast_context, a_value.x, b_value.x) {
 			return false
 		}
-
 		if !are_same_size(ast_context, a_value.y, b_value.y) {
 			return false
 		}
-
-		a_symbol: Symbol
-		b_symbol: Symbol
-		ok: bool
-
-		set_ast_package_from_symbol_scoped(ast_context, a)
-
-		a_symbol, ok = resolve_type_expression(ast_context, a_value.expr)
-
-		if !ok {
+		a_symbol, b_symbol, pair_ok := resolve_symbol_type_pair(
+			ast_context,
+			a,
+			b,
+			a_value.expr,
+			b_value.expr,
+		)
+		if !pair_ok {
 			return false
 		}
-
-		set_ast_package_from_symbol_scoped(ast_context, b)
-
-		b_symbol, ok = resolve_type_expression(ast_context, b_value.expr)
-
-		if !ok {
-			return false
-		}
-
 		return is_symbol_same_typed(ast_context, a_symbol, b_symbol)
 	}
 
 	return false
+}
+
+@(private = "file")
+resolve_symbol_type_pair :: proc(
+	ast_context: ^AstContext,
+	a, b: Symbol,
+	a_expr, b_expr: ^ast.Expr,
+) -> (
+	a_symbol, b_symbol: Symbol,
+	ok: bool,
+) {
+	set_ast_package_from_symbol_scoped(ast_context, a)
+	a_symbol, ok = resolve_type_expression(ast_context, a_expr)
+	if !ok {
+		return
+	}
+	set_ast_package_from_symbol_scoped(ast_context, b)
+	b_symbol, ok = resolve_type_expression(ast_context, b_expr)
+	return
 }
 
 are_same_size :: proc(ast_context: ^AstContext, a, b: ^ast.Expr) -> bool {
@@ -771,8 +720,9 @@ get_unnamed_arg_count :: proc(args: []^ast.Expr) -> int {
 }
 
 Candidate :: struct {
-	symbol: Symbol,
-	score:  int,
+	symbol:           Symbol,
+	score:            int,
+	missing_required: int,
 }
 
 get_top_candiate :: proc(candidates: []Candidate) -> (Candidate, bool) {
@@ -816,6 +766,115 @@ CallArg :: struct {
 	is_poly_type:      bool,
 }
 
+@(private = "file")
+strip_call_wrappers :: proc(expr: ^ast.Expr) -> (inner: ^ast.Expr, drop_optional_ok: bool) {
+	inner = expr
+	loop: for inner != nil {
+		#partial switch v in inner.derived {
+		case ^ast.Paren_Expr:
+			inner = v.expr
+			continue loop
+		case ^ast.Or_Return_Expr:
+			inner = v.expr
+			drop_optional_ok = true
+			continue loop
+		case ^ast.Or_Branch_Expr:
+			inner = v.expr
+			drop_optional_ok = true
+			continue loop
+		}
+		break loop
+	}
+	return
+}
+
+@(private = "file")
+is_bool_type_expr :: proc(ast_context: ^AstContext, expr: ^ast.Expr) -> bool {
+	symbol, ok := resolve_call_arg_type_expression(ast_context, expr)
+	if !ok {
+		return false
+	}
+	basic, is_basic := symbol.value.(SymbolBasicValue)
+	if !is_basic || basic.ident == nil {
+		return false
+	}
+	return basic.ident.name == "bool"
+}
+
+@(private = "file")
+make_call_arg_from_type_expr :: proc(ast_context: ^AstContext, expr: ^ast.Expr) -> (CallArg, bool) {
+	call_arg := CallArg {
+		value_expr = expr,
+	}
+	if expr == nil {
+		return call_arg, false
+	}
+	symbol, ok := resolve_call_arg_type_expression(ast_context, expr)
+	if !ok {
+		return call_arg, false
+	}
+	call_arg.symbol = symbol
+	call_arg.has_symbol = true
+	call_arg.is_constant = symbol.type == .Constant && !(.Mutable in symbol.flags)
+	if _, is_poly := symbol.value.(SymbolPolyTypeValue); is_poly {
+		call_arg.is_poly_type = true
+	}
+	return call_arg, true
+}
+
+@(private = "file")
+append_call_result_args :: proc(
+	ast_context: ^AstContext,
+	result_types: []^ast.Expr,
+	named: bool,
+	name: string,
+	value_expr: ^ast.Expr,
+	results: ^[dynamic]CallArg,
+) -> bool {
+	for result_type in result_types {
+		call_arg, ok := make_call_arg_from_type_expr(ast_context, result_type)
+		if !ok {
+			return false
+		}
+		if named {
+			call_arg.named = true
+			call_arg.name = name
+			call_arg.value_expr = value_expr
+		}
+		append(results, call_arg)
+	}
+	return true
+}
+
+@(private = "file")
+append_wrapped_call_result_args :: proc(
+	ast_context: ^AstContext,
+	call_arg: CallArg,
+	result_types: []^ast.Expr,
+	drop_optional_ok: bool,
+	results: ^[dynamic]CallArg,
+) -> bool {
+	types := result_types
+	if drop_optional_ok && len(types) >= 2 &&
+	   is_bool_type_expr(ast_context, types[len(types) - 1]) {
+		types = types[:len(types) - 1]
+	}
+	if len(types) == 0 {
+		return false
+	}
+	if call_arg.named && len(types) != 1 {
+		return false
+	}
+	return append_call_result_args(
+		ast_context,
+		types,
+		call_arg.named,
+		call_arg.name,
+		call_arg.value_expr,
+		results,
+	)
+}
+
 // Returns false if any of the arguments fail to resolve
 expand_call_args :: proc(ast_context: ^AstContext, call: ^ast.Call_Expr) -> ([]CallArg, bool) {
 	old_current_package := ast_context.current_package
@@ -847,7 +906,6 @@ expand_call_args :: proc(ast_context: ^AstContext, call: ^ast.Call_Expr) -> ([]C
 			return true
 		}
 
-
 		//named parameter
 		if field, ok := arg.derived.(^ast.Field_Value); ok {
 			call_arg.named = true
@@ -860,6 +918,12 @@ expand_call_args :: proc(ast_context: ^AstContext, call: ^ast.Call_Expr) -> ([]C
 		} else if used_named^ {
 			log.error("Expected name parameter after starting named parmeter phase")
 			return false
+		}
+
+		if _, ok := call_arg.value_expr.derived.(^ast.Bad_Expr); ok {
+			call_arg.bad_expr = true
+			append(results, call_arg)
+			return true
 		}
 
 		if ident, ok := call_arg.value_expr.derived.(^ast.Ident); ok && ident.name == "nil" {
@@ -875,44 +939,66 @@ expand_call_args :: proc(ast_context: ^AstContext, call: ^ast.Call_Expr) -> ([]C
 			return true
 		}
 
+		inner, drop_optional_ok := strip_call_wrappers(call_arg.value_expr)
+
+		if call_expr, is_call := inner.derived.(^ast.Call_Expr); is_call {
+			symbol, ok := resolve_call_arg_type_expression(ast_context, inner)
+			if !ok {
+				return false
+			}
+			if _, is_proc := symbol.value.(SymbolProcedureValue); is_proc {
+				result_types := get_proc_return_types(ast_context, symbol, call_expr, true)
+				return append_wrapped_call_result_args(
+					ast_context,
+					call_arg,
+					result_types,
+					drop_optional_ok,
+					results,
+				)
+			}
+
+			call_arg.symbol = symbol
+			call_arg.has_symbol = true
+			call_arg.is_constant = symbol.type == .Constant && !(.Mutable in symbol.flags)
+			if _, is_poly := symbol.value.(SymbolPolyTypeValue); is_poly {
+				call_arg.is_poly_type = true
+			}
+			append(results, call_arg)
+			return true
+		}
+
+		if selector_call, is_selector_call := inner.derived.(^ast.Selector_Call_Expr); is_selector_call {
+			selector := Symbol{}
+			old_use_locals := ast_context.use_locals
+			ast_context.use_locals = true
+			selector_ok := internal_resolve_type_expression(ast_context, selector_call.expr, &selector)
+			ast_context.use_locals = old_use_locals
+
+			if selector_ok {
+				if _, is_proc := selector.value.(SymbolProcedureValue); is_proc {
+					result_types := get_proc_return_types(ast_context, selector, selector_call.call, true)
+					return append_wrapped_call_result_args(
+						ast_context,
+						call_arg,
+						result_types,
+						drop_optional_ok,
+						results,
+					)
+				}
+			}
+		}
+
 		if symbol, ok := resolve_call_arg_type_expression(ast_context, call_arg.value_expr); ok {
 			call_arg.symbol = symbol
 			call_arg.has_symbol = true
 			call_arg.is_constant = symbol.type == .Constant && !(.Mutable in symbol.flags)
 			if _, ok := symbol.value.(SymbolPolyTypeValue); ok {
 				call_arg.is_poly_type = true
-				append(results, call_arg)
-				return true
-			} else if v, ok := symbol.value.(SymbolProcedureValue); ok {
-				if _, ok := call_arg.value_expr.derived.(^ast.Call_Expr); ok {
-					if len(v.return_types) == 0 {
-						return false
-					}
-					for arg in v.return_types {
-						expr := arg.type
-						if expr == nil {
-							expr = arg.default_value
-						}
-
-						if !append_arg(ast_context, expr, results, used_named) {
-							return false
-						}
-					}
-					return true
-
-				} else {
-					append(results, call_arg)
-					return true
-				}
-			} else {
-				append(results, call_arg)
-				return true
 			}
-		} else {
-			return false
+			append(results, call_arg)
+			return true
 		}
-
-		return true
+		return false
 	}
 
 	all_valid := true
@@ -1172,6 +1258,219 @@ proc_symbols_compatible :: proc(ast_context: ^AstContext, actual, expected: Symb
 	return true
 }
 
+@(private = "file")
+Proc_Param_Slot :: struct {
+	field:        ^ast.Field,
+	orig_field:   ^ast.Field,
+	name:         string,
+	field_index:  int,
+	is_variadic:  bool,
+	has_default:  bool,
+}
+
+@(private = "file")
+proc_param_slots :: proc(procedure: SymbolProcedureValue) -> []Proc_Param_Slot {
+	slots := make([dynamic]Proc_Param_Slot, context.temp_allocator)
+	for field, field_index in procedure.arg_types {
+		if field == nil {
+			continue
+		}
+		orig_field := field
+		if field_index < len(procedure.orig_arg_types) && procedure.orig_arg_types[field_index] != nil {
+			orig_field = procedure.orig_arg_types[field_index]
+		}
+		is_variadic := false
+		if field.type != nil {
+			if _, ok := field.type.derived.(^ast.Ellipsis); ok {
+				is_variadic = true
+			}
+		}
+		has_default := field.default_value != nil
+		slot_count := max(1, len(field.names))
+		for j in 0 ..< slot_count {
+			name := ""
+			if j < len(field.names) {
+				if ident, ok := field.names[j].derived.(^ast.Ident); ok {
+					name = ident.name
+				}
+			}
+			append(
+				&slots,
+				Proc_Param_Slot {
+					field = field,
+					orig_field = orig_field,
+					name = name,
+					field_index = field_index,
+					is_variadic = is_variadic,
+					has_default = has_default,
+				},
+			)
+		}
+	}
+	return slots[:]
+}
+
+@(private = "file")
+proc_param_slot_index_by_name :: proc(slots: []Proc_Param_Slot, name: string) -> (int, bool) {
+	if name == "" || name == "_" {
+		return 0, false
+	}
+	for slot, i in slots {
+		if slot.name == name {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+@(private = "file")
+match_call_arg_to_proc_param :: proc(
+	ast_context: ^AstContext,
+	procedure: SymbolProcedureValue,
+	slot: Proc_Param_Slot,
+	call_arg: CallArg,
+	expected_expr: ^ast.Expr,
+	candidate: ^Candidate,
+) -> bool {
+	if call_arg.bad_expr {
+		return true
+	}
+	if call_arg.is_poly_type {
+		return true
+	}
+	if !call_arg.has_symbol && call_arg.implicit_selector == nil && !call_arg.is_nil {
+		return true
+	}
+
+	if proc_arg_is_value_poly(procedure, slot.field_index) && !call_arg.is_constant {
+		return false
+	}
+
+	arg_symbol := resolve_call_arg_type_expression(ast_context, expected_expr) or_return
+
+	// TODO: check intrinsics for parapoly types?
+	if _, is_poly := arg_symbol.value.(SymbolPolyTypeValue); is_poly {
+		candidate.score += 1
+		return true
+	}
+
+	if call_arg.implicit_selector != nil {
+		if call_arg.implicit_selector.field.name == "_" {
+			return true
+		}
+		if value, ok := arg_symbol.value.(SymbolEnumValue); ok {
+			for name in value.names {
+				if call_arg.implicit_selector.field.name == name {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	if call_arg.is_nil {
+		return is_valid_nil_symbol(arg_symbol)
+	}
+
+	if untyped, is_untyped := call_arg.symbol.value.(SymbolUntypedValue); is_untyped {
+		literal_score, compatible, handled := untyped_basic_match_score(untyped, arg_symbol)
+		if handled {
+			if !compatible {
+				return false
+			}
+			candidate.score += literal_score
+			return true
+		}
+	}
+
+	if !is_symbol_same_typed(ast_context, call_arg.symbol, arg_symbol, slot.field.flags) {
+		if _, actual_is_proc := call_arg.symbol.value.(SymbolProcedureValue); actual_is_proc {
+			if _, expected_is_proc := arg_symbol.value.(SymbolProcedureValue); expected_is_proc {
+				if proc_symbols_compatible(ast_context, call_arg.symbol, arg_symbol) {
+					return true
+				}
+			}
+		}
+
+		found := false
+		// Are we a union variant
+		if value, ok := arg_symbol.value.(SymbolUnionValue); ok {
+			for variant in value.types {
+				symbol, ok := resolve_type_expression(ast_context, variant)
+				if !ok {
+					continue
+				}
+				if is_symbol_same_typed(ast_context, call_arg.symbol, symbol, slot.field.flags) {
+					// matching union types are a low priority
+					candidate.score = 1000000
+					found = true
+					break
+				}
+			}
+		}
+
+		// Do we contain a using that matches
+		if value, ok := call_arg.symbol.value.(SymbolStructValue); ok {
+			using_score := 1000000
+			for k in value.usings {
+				symbol, resolved := resolve_type_expression(ast_context, value.types[k])
+				if !resolved {
+					continue
+				}
+
+				// foo :: proc (bar: ^Bar)       — level 1 (arg_symbol)
+				// baz: struct {using bar: ^Bar} — level 1 (symbol)
+				// foo(&baz)                     — level 1 (call_arg.symbol)
+				if is_symbol_same_typed(ast_context, symbol, arg_symbol, slot.field.flags) {
+					using_score = min(k, using_score)
+					found = true
+					continue
+				}
+
+				// foo :: proc (bar: ^Bar)      — level 1 (arg_symbol)
+				// baz: struct {using bar: Bar} — level 0 (symbol)
+				// foo(&baz)                    — level 1 (call_arg.symbol)
+				if call_arg.symbol.pointers != symbol.pointers {
+					symbol.pointers = call_arg.symbol.pointers
+					if is_symbol_same_typed(ast_context, symbol, arg_symbol, slot.field.flags) {
+						using_score = min(k, using_score)
+						found = true
+					}
+				}
+			}
+			candidate.score = using_score
+		}
+
+		if !found {
+			// If still not found, resolve to the base type and see if it matches
+			orig_arg: ^ast.Expr = nil
+			if slot.orig_field != nil {
+				orig_arg = slot.orig_field.type
+				if orig_arg == nil {
+					orig_arg = slot.orig_field.default_value
+				}
+			}
+			bypass_distinct := expr_contains_poly(orig_arg)
+			resolved_call_arg := resolve_base_symbol(ast_context, call_arg.symbol, bypass_distinct)
+			resolved_expected_arg := resolve_base_symbol(ast_context, arg_symbol)
+			resolved_call_arg.pointers = call_arg.symbol.pointers
+			resolved_expected_arg.pointers = arg_symbol.pointers
+			if !is_symbol_same_typed(
+				ast_context,
+				resolved_call_arg,
+				resolved_expected_arg,
+				slot.field.flags,
+			) {
+				return false
+			}
+
+			candidate.score += 1
+		}
+	}
+
+	return true
+}
+
 /*
 	Figure out which function the call expression is using out of the list from proc group
 */
@@ -1213,6 +1512,18 @@ resolve_function_overload :: proc(ast_context: ^AstContext, group: ^ast.Proc_Gro
 		}
 	}
 
+	vari_expand := call_expr != nil && call_expr.ellipsis.pos.line != 0
+
+	positional_indices := make([dynamic]int, context.temp_allocator)
+	named_indices := make([dynamic]int, context.temp_allocator)
+	for call_arg, arg_index in call_args {
+		if call_arg.named {
+			append(&named_indices, arg_index)
+		} else {
+			append(&positional_indices, arg_index)
+		}
+	}
+
 	args: for arg_expr in group.args {
 		expr := arg_expr
 		// quick fix for evaluating where exprs with the map overloads
@@ -1232,186 +1543,176 @@ resolve_function_overload :: proc(ast_context: ^AstContext, group: ^ast.Proc_Gro
 			continue
 		}
 		if procedure, ok := f.value.(SymbolProcedureValue); ok {
-			i := 0
-			total_arg_count := proc_total_arg_count(procedure)
-			is_variadic := proc_has_variadic_arg(procedure)
-			if call_expr != nil {
-				if !resolve_all_possibilities {
-					if !is_variadic && len(call_args) > total_arg_count {
-						continue
-					}
-				}
-				// Fewer synthesized defaults is a closer match
-				provided := min(len(call_args), total_arg_count)
-				candidate.score += (total_arg_count - provided) * 100
-				if is_variadic && len(call_args) == total_arg_count - 1 {
-					candidate.score += 1
+			slots := proc_param_slots(procedure)
+			variadic_index := -1
+			for slot, slot_index in slots {
+				if slot.is_variadic {
+					variadic_index = slot_index
+					break
 				}
 			}
-			for proc_arg, arg_index in procedure.arg_types {
-				for name in proc_arg.names {
-					orig_arg := procedure.orig_arg_types[arg_index].type
-					if orig_arg == nil {
-						orig_arg = procedure.orig_arg_types[arg_index].default_value
+
+			assigned := make([]int, len(slots), context.temp_allocator)
+			for slot_index in 0 ..< len(assigned) {
+				assigned[slot_index] = -1
+			}
+			variadic_operands := make([dynamic]int, context.temp_allocator)
+			named_variadic := false
+			valid := true
+
+			if variadic_index < 0 {
+				if vari_expand {
+					valid = false
+				} else if !resolve_all_possibilities && len(positional_indices) > len(slots) {
+					valid = false
+				} else {
+					count := min(len(positional_indices), len(slots))
+					for j in 0 ..< count {
+						assigned[j] = positional_indices[j]
 					}
-					if i >= len(call_args) {
-						i += 1
-						continue
-					}
+				}
+			} else {
+				fixed_count := min(len(positional_indices), variadic_index)
+				for j in 0 ..< fixed_count {
+					assigned[j] = positional_indices[j]
+				}
+				for j in fixed_count ..< len(positional_indices) {
+					append(&variadic_operands, positional_indices[j])
+				}
+			}
 
-					call_arg := call_args[i]
-					i += 1
-
-					ast_context.use_locals = true
-
-					arg_symbol: Symbol
-					ok: bool
-
+			if valid {
+				for arg_index in named_indices {
+					call_arg := call_args[arg_index]
 					if call_arg.bad_expr {
 						continue
 					}
-
-					if call_arg.is_poly_type {
-						continue
+					slot_index, found := proc_param_slot_index_by_name(slots, call_arg.name)
+					if !found {
+						valid = false
+						break
 					}
-
-					if !call_arg.has_symbol && call_arg.implicit_selector == nil && !call_arg.is_nil {
-						continue
+					if assigned[slot_index] != -1 {
+						valid = false
+						break
 					}
-
-					proc_arg := proc_arg
-
-					if call_arg.named {
-						proc_arg = get_proc_arg_type_from_name(procedure, call_arg.name) or_continue args
-					}
-
-					if proc_arg_is_value_poly(procedure, arg_index) && !call_arg.is_constant {
-						continue args
-					}
-
-					expected_expr, expected_is_variadic := proc_field_type_for_call(proc_arg)
-					if expected_is_variadic && ast_context.call != nil && ast_context.call.ellipsis.pos.line != 0 {
-						expected_expr = proc_arg.type
-					}
-					arg_symbol = resolve_call_arg_type_expression(ast_context, expected_expr) or_continue args
-
-					// TODO: check intrinsics for parapoly types?
-					if _, is_poly := arg_symbol.value.(SymbolPolyTypeValue); is_poly {
-						candidate.score += 1
-						continue
-					}
-
-					if call_arg.implicit_selector != nil {
-						if call_arg.implicit_selector.field.name == "_" {
-							continue
-						}
-						if value, ok := arg_symbol.value.(SymbolEnumValue); ok {
-							found: bool
-							for name in value.names {
-								if call_arg.implicit_selector.field.name == name {
-									found = true
-									break
-								}
-							}
-							if found {
-								continue
-							}
-						}
-						continue args
-					}
-
-					if call_arg.is_nil {
-						if is_valid_nil_symbol(arg_symbol) {
-							continue
-						} else {
-							continue args
-						}
-					}
-
-					if untyped, is_untyped := call_arg.symbol.value.(SymbolUntypedValue); is_untyped {
-						literal_score, compatible, handled := untyped_basic_match_score(untyped, arg_symbol)
-						if handled {
-							if !compatible {
-								continue args
-							}
-							candidate.score += literal_score
-							continue
-						}
-					}
-
-
-					if !is_symbol_same_typed(ast_context, call_arg.symbol, arg_symbol, proc_arg.flags) {
-						if _, actual_is_proc := call_arg.symbol.value.(SymbolProcedureValue); actual_is_proc {
-							if _, expected_is_proc := arg_symbol.value.(SymbolProcedureValue); expected_is_proc {
-								if proc_symbols_compatible(ast_context, call_arg.symbol, arg_symbol) {
-									continue
-								}
-							}
-						}
-						found := false
-						// Are we a union variant
-						if value, ok := arg_symbol.value.(SymbolUnionValue); ok {
-							for variant in value.types {
-								if symbol, ok := resolve_type_expression(ast_context, variant); ok {
-									if is_symbol_same_typed(ast_context, call_arg.symbol, symbol, proc_arg.flags) {
-										// matching union types are a low priority
-										candidate.score = 1000000
-										found = true
-										break
-									}
-								}
-							}
-						}
-
-						// Do we contain a using that matches
-						if value, ok := call_arg.symbol.value.(SymbolStructValue); ok {
-							using_score := 1000000
-							for k in value.usings {
-								symbol := resolve_type_expression(ast_context, value.types[k]) or_continue
-
-								// foo :: proc (bar: ^Bar)       — level 1 (arg_symbol)
-								// baz: struct {using bar: ^Bar} — level 1 (symbol)
-								// foo(&baz)                     — level 1 (call_arg.symbol)
-								if is_symbol_same_typed(ast_context, symbol, arg_symbol, proc_arg.flags) {
-									using_score = min(k, using_score)
-									found = true
-									continue
-								}
-
-								// foo :: proc (bar: ^Bar)      — level 1 (arg_symbol)
-								// baz: struct {using bar: Bar} — level 0 (symbol)
-								// foo(&baz)                    — level 1 (call_arg.symbol)
-								if call_arg.symbol.pointers != symbol.pointers {
-									symbol.pointers = call_arg.symbol.pointers
-									if is_symbol_same_typed(ast_context, symbol, arg_symbol, proc_arg.flags) {
-										using_score = min(k, using_score)
-										found = true
-									}
-								}
-							}
-							candidate.score = using_score
-						}
-
-						if !found {
-							// If still not found, resolve to the base type and see if it matches
-							bypass_distinct := expr_contains_poly(orig_arg)
-							resolved_call_arg := resolve_base_symbol(ast_context, call_arg.symbol, bypass_distinct)
-							resolved_expected_arg := resolve_base_symbol(ast_context, arg_symbol)
-							resolved_call_arg.pointers = call_arg.symbol.pointers
-							resolved_expected_arg.pointers = arg_symbol.pointers
-							if !is_symbol_same_typed(
-								ast_context,
-								resolved_call_arg,
-								resolved_expected_arg,
-								proc_arg.flags,
-							) {
-								continue args
-							}
-
-							candidate.score += 1
+					assigned[slot_index] = arg_index
+					if slots[slot_index].is_variadic {
+						named_variadic = true
+						if len(variadic_operands) > 0 {
+							valid = false
+							break
 						}
 					}
 				}
+			}
+
+			if valid && variadic_index >= 0 && !named_variadic && vari_expand {
+				if len(variadic_operands) != 1 {
+					valid = false
+				}
+			}
+
+			if !valid {
+				continue
+			}
+
+			defaulted_count := 0
+			variadic_supplied := false
+
+			for slot, slot_index in slots {
+				ast_context.use_locals = true
+				if slot.is_variadic {
+					if named_variadic {
+						arg_index := assigned[slot_index]
+						if arg_index < 0 || arg_index >= len(call_args) {
+							valid = false
+							break
+						}
+						variadic_supplied = true
+						if !match_call_arg_to_proc_param(
+							ast_context,
+							procedure,
+							slot,
+							call_args[arg_index],
+							slot.field.type,
+							&candidate,
+						) {
+							valid = false
+							break
+						}
+					} else if vari_expand {
+						if len(variadic_operands) == 1 {
+							variadic_supplied = true
+							if !match_call_arg_to_proc_param(
+								ast_context,
+								procedure,
+								slot,
+								call_args[variadic_operands[0]],
+								slot.field.type,
+								&candidate,
+							) {
+								valid = false
+								break
+							}
+						}
+					} else if len(variadic_operands) > 0 {
+						variadic_supplied = true
+						expected_expr, _ := proc_field_type_for_call(slot.field)
+						for arg_index in variadic_operands {
+							if !match_call_arg_to_proc_param(
+								ast_context,
+								procedure,
+								slot,
+								call_args[arg_index],
+								expected_expr,
+								&candidate,
+							) {
+								valid = false
+								break
+							}
+						}
+						if !valid {
+							break
+						}
+					}
+					continue
+				}
+
+				arg_index := assigned[slot_index]
+				if arg_index >= 0 {
+					expected_expr, _ := proc_field_type_for_call(slot.field)
+					if !match_call_arg_to_proc_param(
+						ast_context,
+						procedure,
+						slot,
+						call_args[arg_index],
+						expected_expr,
+						&candidate,
+					) {
+						valid = false
+						break
+					}
+				} else if slot.has_default {
+					defaulted_count += 1
+				} else {
+					// Keep the candidate as a best-effort fallback for incomplete calls
+					// (e.g. completion inside a named call argument), but rank any complete
+					// candidate ahead of it.
+					candidate.missing_required += 1
+					defaulted_count += 1
+				}
+			}
+
+			if !valid {
+				continue
+			}
+
+			variadic_empty := variadic_index >= 0 && !variadic_supplied
+			penalty_units := defaulted_count + (variadic_empty ? 1 : 0)
+			candidate.score += penalty_units * 100
+			if variadic_empty {
+				candidate.score += 1
 			}
 
 			// Keep polymorphic tie-breaks small
@@ -1452,7 +1753,27 @@ resolve_function_overload :: proc(ast_context: ^AstContext, group: ^ast.Proc_Gro
 		return {}, false
 	}
 
-	symbol, ok_canidate := get_candidate_symbol(candidates[:], resolve_all_possibilities)
+	selected_candidates := candidates[:]
+	if !resolve_all_possibilities {
+		has_complete := false
+		for candidate in candidates {
+			if candidate.missing_required == 0 {
+				has_complete = true
+				break
+			}
+		}
+		if has_complete {
+			filtered := make([dynamic]Candidate, context.temp_allocator)
+			for candidate in candidates {
+				if candidate.missing_required == 0 {
+					append(&filtered, candidate)
+				}
+			}
+			selected_candidates = filtered[:]
+		}
+	}
+
+	symbol, ok_canidate := get_candidate_symbol(selected_candidates, resolve_all_possibilities)
 	if call_expr != nil {
 		ast_context.call_expr_recursion_cache[cast(rawptr)call_expr] = SymbolResult {
 			symbol = symbol,
@@ -1464,9 +1785,12 @@ resolve_function_overload :: proc(ast_context: ^AstContext, group: ^ast.Proc_Gro
 
 resolve_call_arg_type_expression :: proc(ast_context: ^AstContext, node: ^ast.Expr) -> (Symbol, bool) {
 	old_current_package := ast_context.current_package
+	old_use_locals := ast_context.use_locals
 	ast_context.current_package = ast_context.document_package
+	ast_context.use_locals = true
 	defer {
 		ast_context.current_package = old_current_package
+		ast_context.use_locals = old_use_locals
 	}
 
 	return resolve_type_expression(ast_context, node)
@@ -1900,6 +2224,53 @@ check_call_expr_cache :: proc(ast_context: ^AstContext, expr: ^ast.Call_Expr) ->
 	return {}, false
 }
 
+@(private = "file")
+resolve_location_type_dispatch :: proc(ast_context: ^AstContext, expr: ^ast.Expr, resolve_ident_as_value: bool, allow_value_exprs := false) -> (Symbol, bool, bool) {
+	if expr == nil do return {}, false, false
+	#partial switch n in expr.derived {
+	case ^ast.Ident:
+		if resolve_ident_as_value {
+			return resolve_location_identifier(ast_context, n^), true
+		}
+		if _, is_keyword := keyword_map[n.name]; is_keyword {
+			return {}, true, true
+		}
+		return resolve_location_type_identifier(ast_context, n^), true
+	case ^ast.Basic_Lit:
+		return {}, true, true
+	case ^ast.Array_Type:
+		return resolve_location_type_expression(ast_context, n.elem), true
+	case ^ast.Dynamic_Array_Type:
+		return resolve_location_type_expression(ast_context, n.elem), true
+	case ^ast.Fixed_Capacity_Dynamic_Array_Type:
+		return resolve_location_type_expression(ast_context, n.elem), true
+	case ^ast.Pointer_Type:
+		return resolve_location_type_expression(ast_context, n.elem), true
+	case ^ast.Multi_Pointer_Type:
+		return resolve_location_type_expression(ast_context, n.elem), true
+	case ^ast.Matrix_Type:
+		return resolve_location_type_expression(ast_context, n.elem), true
+	case ^ast.Map_Type:
+		if symbol, ok := resolve_location_type_expression(ast_context, n.value); ok {
+			return symbol, true, true
+		}
+		return resolve_location_type_expression(ast_context, n.key), true
+	case ^ast.Comp_Lit:
+		return resolve_location_type_expression(ast_context, n.type), true
+	}
+	if allow_value_exprs {
+		#partial switch n in expr.derived {
+		case ^ast.Selector_Expr:
+			return resolve_selector_expression(ast_context, n), true
+		case ^ast.Unary_Expr:
+			return resolve_location_type_expression(ast_context, n.expr), true
+		case ^ast.Type_Cast:
+			return resolve_location_type_expression(ast_context, n.type), true
+		}
+	}
+	return {}, false, false
+}
+
 // Resolves the location of the underlying type of the expression
 resolve_location_type_expression :: proc(ast_context: ^AstContext, node: ^ast.Expr) -> (Symbol, bool) {
 	if node == nil {
@@ -1918,25 +2289,8 @@ resolve_location_type_expression :: proc(ast_context: ^AstContext, node: ^ast.Ex
 	}
 	defer delete_key(&ast_context.recursion_map, node)
 
-	// TODO: there is likely more of these that will need to be added
-	#partial switch n in node.derived {
-	case ^ast.Ident:
-		if _, ok := keyword_map[n.name]; ok {
-			return {}, true
-		}
-		return resolve_location_type_identifier(ast_context, n^)
-	case ^ast.Basic_Lit:
-		return {}, true
-	case ^ast.Array_Type:
-		return resolve_location_type_expression(ast_context, n.elem)
-	case ^ast.Dynamic_Array_Type:
-		return resolve_location_type_expression(ast_context, n.elem)
-	case ^ast.Pointer_Type:
-		return resolve_location_type_expression(ast_context, n.elem)
-	case ^ast.Multi_Pointer_Type:
-		return resolve_location_type_expression(ast_context, n.elem)
-	case ^ast.Comp_Lit:
-		return resolve_location_type_expression(ast_context, n.type)
+	if symbol, ok, handled := resolve_location_type_dispatch(ast_context, node, false); handled {
+		return symbol, ok
 	}
 	return resolve_type_expression(ast_context, node)
 }
@@ -2063,7 +2417,14 @@ internal_resolve_type_expression :: proc(ast_context: ^AstContext, node: ^ast.Ex
 		}
 		return ok
 	case ^ast.Or_Else_Expr:
-		ok := internal_resolve_type_expression(ast_context, v.x, out)
+		ok = internal_resolve_type_expression(ast_context, v.x, out)
+		if call, is_call := v.x.derived.(^ast.Call_Expr); is_call && ok {
+			return_types := get_proc_return_types(ast_context, out^, call, true)
+			if len(return_types) == 2 {
+				out^, ok = resolve_value_type_expression(ast_context, return_types[0])
+				out.type = .Variable
+			}
+		}
 		return ok
 	case ^ast.Or_Return_Expr:
 		ok = internal_resolve_type_expression(ast_context, v.expr, out)
@@ -2093,6 +2454,20 @@ internal_resolve_type_expression :: proc(ast_context: ^AstContext, node: ^ast.Ex
 		return internal_resolve_type_expression(ast_context, v.expr, out)
 	case ^ast.Helper_Type:
 		return internal_resolve_type_expression(ast_context, v.type, out)
+	case ^ast.Or_Branch_Expr:
+		ok = internal_resolve_type_expression(ast_context, v.expr, out)
+		if call, is_call := v.expr.derived.(^ast.Call_Expr); is_call && ok {
+			return_types := get_proc_return_types(ast_context, out^, call, true)
+			if len(return_types) == 2 {
+				out^, ok = resolve_value_type_expression(ast_context, return_types[0])
+				out.type = .Variable
+			}
+		}
+		return ok
+	case ^ast.Bad_Expr, ^ast.Implicit_Selector_Expr:
+		// Incomplete expressions and unresolved implicit selectors do not have a
+		// type on their own; the caller supplies the expected type.
+		return false
 	case ^ast.Ellipsis:
 		out.range = common.get_token_range(v.node, ast_context.file.src)
 		out.type = .Type
@@ -2165,7 +2540,7 @@ internal_resolve_type_expression :: proc(ast_context: ^AstContext, node: ^ast.Ex
 		return true
 	case ^ast.Ternary_If_Expr:
 		ok = internal_resolve_type_expression(ast_context, v.x, out)
-		if _, is_untyped := out.value.(SymbolUntypedValue); !ok || is_untyped {
+		if !ok || symbol_is_untyped(out^) {
 			ok = internal_resolve_type_expression(ast_context, v.y, out)
 			return ok
 		}
@@ -3471,6 +3846,413 @@ resolve_implicit_selector_comp_literal :: proc(
 	return {}, false
 }
 
+@(private = "file")
+is_implicit_selector_enum_type :: proc(symbol: Symbol) -> bool {
+	#partial switch _ in symbol.value {
+	case SymbolEnumValue, SymbolUnionValue, SymbolBitSetValue:
+		return true
+	}
+	return false
+}
+
+@(private = "file")
+path_node_is :: proc(node: ^ast.Node, expr: ^ast.Expr) -> bool {
+	return node != nil && expr != nil && rawptr(node) == rawptr(expr)
+}
+
+@(private = "file")
+resolve_implicit_selector_call_arg_hint :: proc(
+	ast_context: ^AstContext,
+	call: ^ast.Call_Expr,
+	arg_index: int,
+) -> (Symbol, bool) {
+	if call == nil || arg_index < 0 || arg_index >= len(call.args) {
+		return {}, false
+	}
+
+	old := ast_context.resolve_specific_overload
+	ast_context.resolve_specific_overload = true
+	defer {
+		ast_context.resolve_specific_overload = old
+	}
+
+	symbol, symbol_ok := resolve_type_expression(ast_context, call.expr)
+	if !symbol_ok {
+		return {}, false
+	}
+
+	#partial switch v in symbol.value {
+	case SymbolProcedureValue:
+		if len(v.arg_types) <= arg_index {
+			return {}, false
+		}
+
+		arg := v.arg_types[arg_index]
+		if field_value, field_ok := call.args[arg_index].derived.(^ast.Field_Value); field_ok {
+			if name, name_ok := field_value.field.derived.(^ast.Ident); name_ok {
+				if index, index_ok := get_field_list_name_index(name.name, v.arg_types); index_ok {
+					arg = v.arg_types[index]
+				}
+			}
+		}
+
+		type := arg.type
+		if type == nil {
+			type = arg.default_value
+		}
+		if type == nil {
+			return {}, false
+		}
+
+		return resolve_type_expression(ast_context, type)
+	case SymbolEnumValue:
+		return symbol, true
+	case SymbolStructValue:
+		if v.poly != nil {
+			if type, type_ok := get_field_list_type_at_index(v.poly.list, arg_index); type_ok {
+				return resolve_type_expression(ast_context, type)
+			}
+		}
+	case SymbolUnionValue:
+		if v.poly != nil {
+			if type, type_ok := get_field_list_type_at_index(v.poly.list, arg_index); type_ok {
+				return resolve_type_expression(ast_context, type)
+			}
+		}
+	}
+
+	return {}, false
+}
+
+Implicit_Selector_Source :: enum {
+	None,
+	Value_Decl,
+	Assign,
+	Return,
+	Call,
+	Index,
+	Comp_Lit,
+	Binary,
+	Switch,
+	Struct_Poly,
+	Union_Poly,
+	Field,
+}
+
+Implicit_Selector_Result :: struct {
+	symbol: Symbol,
+	source: Implicit_Selector_Source,
+}
+
+@(private = "file")
+resolve_implicit_selector_from_path :: proc(
+	ast_context: ^AstContext,
+	position_context: ^DocumentPositionContext,
+	path: []^ast.Node,
+) -> (result: Implicit_Selector_Result, ok: bool) {
+	if len(path) < 2 {
+		return {}, false
+	}
+
+	hint: Symbol
+	has_hint := false
+	source: Implicit_Selector_Source
+	current_proc: ^ast.Proc_Lit
+	current_switch: ^ast.Switch_Stmt
+
+	for i in 0 ..< len(path) - 1 {
+		node := path[i]
+		child := path[i + 1]
+		if node == nil || child == nil {
+			continue
+		}
+
+		#partial switch n in node.derived {
+		case ^ast.Value_Decl:
+			has_hint = false
+			if n.type != nil {
+				for value in n.values {
+					if path_node_is(child, value) {
+						if resolved, resolved_ok := resolve_type_expression(ast_context, n.type); resolved_ok {
+							hint = resolved
+							has_hint = true
+							source = .Value_Decl
+						}
+						break
+					}
+				}
+			}
+		case ^ast.Assign_Stmt:
+			has_hint = false
+			if len(n.lhs) == len(n.rhs) {
+				for rhs, index in n.rhs {
+					if path_node_is(child, rhs) {
+						if resolved, resolved_ok := resolve_type_expression(ast_context, n.lhs[index]); resolved_ok {
+							hint = resolved
+							has_hint = true
+							source = .Assign
+						}
+						break
+					}
+				}
+			}
+		case ^ast.Return_Stmt:
+			has_hint = false
+			if n.results != nil {
+				return_index := 0
+				matched := false
+				for result, index in n.results {
+					if path_node_is(child, result) {
+						return_index = index
+						matched = true
+						break
+					}
+				}
+
+				if matched {
+					fn := current_proc
+					if fn == nil {
+						fn = position_context.function
+					}
+					if fn != nil && fn.type != nil && fn.type.results != nil &&
+					   len(fn.type.results.list) > return_index {
+						field := fn.type.results.list[return_index]
+						type := field.type
+						if type == nil {
+							type = field.default_value
+						}
+						if type != nil {
+							if resolved, resolved_ok := resolve_type_expression(ast_context, type); resolved_ok {
+								hint = resolved
+								has_hint = true
+								source = .Return
+							}
+						}
+					}
+				}
+			}
+		case ^ast.Proc_Lit:
+			current_proc = n
+			has_hint = false
+		case ^ast.Switch_Stmt:
+			current_switch = n
+			has_hint = false
+		case ^ast.Case_Clause:
+			has_hint = false
+			if current_switch != nil && current_switch.cond != nil {
+				for item in n.list {
+					if path_node_is(child, item) {
+						if resolved, resolved_ok := resolve_type_expression(ast_context, current_switch.cond); resolved_ok {
+							hint = resolved
+							has_hint = true
+							source = .Switch
+						}
+						break
+					}
+				}
+			}
+		case ^ast.Comp_Lit:
+			outer_hint := hint
+			outer_has_hint := has_hint
+			outer_source := source
+			has_hint = false
+
+			child_in_elems := false
+			for elem in n.elems {
+				if path_node_is(child, elem) {
+					child_in_elems = true
+					break
+				}
+			}
+
+			if child_in_elems {
+				comp_symbol: Symbol
+				comp_ok := false
+				comp_source: Implicit_Selector_Source
+
+				if n.type != nil {
+					comp_symbol, comp_ok = resolve_type_expression(ast_context, n.type)
+					comp_source = .Comp_Lit
+				} else if outer_has_hint {
+					comp_symbol = outer_hint
+					comp_ok = true
+					comp_source = outer_source
+				} else {
+					comp_symbol, comp_ok = resolve_comp_literal(ast_context, position_context)
+					comp_source = .Comp_Lit
+				}
+
+				if comp_ok {
+					if resolved, resolved_ok := resolve_implicit_selector_comp_literal(
+						ast_context,
+						position_context,
+						comp_symbol,
+					); resolved_ok {
+						hint = resolved
+						has_hint = true
+						source = comp_source
+					}
+				}
+			}
+		case ^ast.Field_Value:
+			// The expected type for a field value or implicit selector field name is
+			// supplied by the enclosing compound literal or call argument.
+		case ^ast.Field:
+			has_hint = false
+			if n.type != nil && n.default_value != nil && path_node_is(child, n.default_value) {
+				if resolved, resolved_ok := resolve_type_expression(ast_context, n.type); resolved_ok {
+					hint = resolved
+					has_hint = true
+					source = .Field
+				}
+			}
+		case ^ast.Call_Expr:
+			has_hint = false
+			for arg, index in n.args {
+				if path_node_is(child, arg) {
+					if resolved, resolved_ok := resolve_implicit_selector_call_arg_hint(ast_context, n, index); resolved_ok {
+						hint = resolved
+						has_hint = true
+						source = .Call
+					}
+					break
+				}
+			}
+		case ^ast.Index_Expr:
+			has_hint = false
+			if path_node_is(child, n.index) {
+				if base_symbol, base_ok := resolve_type_expression(ast_context, n.expr); base_ok {
+					#partial switch v in base_symbol.value {
+					case SymbolFixedArrayValue:
+						if len_symbol, len_ok := resolve_type_expression(ast_context, v.len);
+						   len_ok && is_implicit_selector_enum_type(len_symbol) {
+							hint = len_symbol
+							has_hint = true
+							source = .Index
+						}
+					case SymbolMapValue:
+						if key_symbol, key_ok := resolve_type_expression(ast_context, v.key); key_ok {
+							hint = key_symbol
+							has_hint = true
+							source = .Index
+						}
+					}
+				}
+			}
+		case ^ast.Binary_Expr:
+			outer_hint := hint
+			outer_has_hint := has_hint
+			outer_source := source
+			hint = {}
+			has_hint = false
+
+			is_left := path_node_is(child, n.left)
+			is_right := path_node_is(child, n.right)
+			if is_left || is_right {
+				other := n.right if is_left else n.left
+				other_symbol, other_ok := resolve_value_type_expression(ast_context, other)
+				other_typed := other_ok && !symbol_is_untyped(other_symbol)
+
+				#partial switch n.op.kind {
+				case .Cmp_Eq, .Not_Eq:
+					if other_typed {
+						hint = other_symbol
+						has_hint = true
+						source = .Binary
+					}
+				case .In, .Not_In:
+					if is_left && other_ok {
+						#partial switch v in other_symbol.value {
+						case SymbolBitSetValue:
+							if resolved, resolved_ok := resolve_type_expression(ast_context, v.expr); resolved_ok {
+								hint = resolved
+								has_hint = true
+								source = .Binary
+							}
+						case SymbolMapValue:
+							if resolved, resolved_ok := resolve_type_expression(ast_context, v.key); resolved_ok {
+								hint = resolved
+								has_hint = true
+								source = .Binary
+							}
+						}
+					}
+				case:
+					if other_typed {
+						hint = other_symbol
+						has_hint = true
+						source = .Binary
+					} else if outer_has_hint {
+						hint = outer_hint
+						has_hint = true
+						source = outer_source
+					}
+				}
+			}
+		case ^ast.Paren_Expr:
+			if !path_node_is(child, n.expr) {
+				has_hint = false
+			}
+		case ^ast.Unary_Expr:
+			if !path_node_is(child, n.expr) {
+				has_hint = false
+			}
+		case ^ast.Deref_Expr:
+			if !path_node_is(child, n.expr) {
+				has_hint = false
+			}
+		case ^ast.Tag_Expr:
+			if !path_node_is(child, n.expr) {
+				has_hint = false
+			}
+		case ^ast.Selector_Expr:
+			has_hint = false
+		case ^ast.Selector_Call_Expr:
+			if !path_node_is(child, n.call) {
+				has_hint = false
+			}
+		case ^ast.Expr_Stmt, ^ast.Block_Stmt, ^ast.If_Stmt, ^ast.For_Stmt, ^ast.Range_Stmt,
+		     ^ast.When_Stmt, ^ast.Type_Switch_Stmt:
+			has_hint = false
+		case:
+		}
+	}
+
+	if has_hint && is_implicit_selector_enum_type(hint) {
+		return Implicit_Selector_Result{symbol = hint, source = source}, true
+	}
+
+	return {}, false
+}
+
+resolve_implicit_selector_result :: proc(
+	ast_context: ^AstContext,
+	position_context: ^DocumentPositionContext,
+) -> (
+	Implicit_Selector_Result,
+	bool,
+) {
+	path := position_context.implicit_selector_path
+	implicit_selector := position_context.implicit_selector_expr
+	path_matches :=
+		len(path) > 0 && implicit_selector != nil && rawptr(path[len(path) - 1]) == rawptr(implicit_selector)
+
+	if !path_matches && implicit_selector != nil && len(position_context.node_path) > 0 {
+		path_len := len(position_context.node_path)
+		synthesized := make([]^ast.Node, path_len + 1, context.temp_allocator)
+		copy(synthesized, position_context.node_path[:])
+		synthesized[path_len] = cast(^ast.Node)implicit_selector
+		path = synthesized
+		path_matches = true
+	}
+
+	if path_matches {
+		return resolve_implicit_selector_from_path(ast_context, position_context, path)
+	}
+
+	return {}, false
+}
+
 resolve_implicit_selector :: proc(
 	ast_context: ^AstContext,
 	position_context: ^DocumentPositionContext,
@@ -3478,200 +4260,11 @@ resolve_implicit_selector :: proc(
 	Symbol,
 	bool,
 ) {
-	if position_context.binary != nil {
-		if position_in_node(position_context.binary, position_context.position) {
-			// We resolve whichever is not the implicit_selector
-			if implicit, ok := position_context.binary.left.derived.(^ast.Implicit_Selector_Expr); ok {
-				if result, ok := resolve_type_expression(ast_context, position_context.binary.right); ok {
-					return result, true
-				}
-			}
-			if result, ok := resolve_type_expression(ast_context, position_context.binary.left); ok {
-				return result, true
-			}
-		}
+	result, ok := resolve_implicit_selector_result(ast_context, position_context)
+	if !ok {
+		return {}, false
 	}
-
-	if position_context.call != nil {
-		if call, ok := position_context.call.derived.(^ast.Call_Expr); ok {
-			parameter_index, parameter_ok := find_position_in_call_param(position_context, call^)
-			old := ast_context.resolve_specific_overload
-			ast_context.resolve_specific_overload = true
-			defer {
-				ast_context.resolve_specific_overload = old
-			}
-			if symbol, ok := resolve_type_expression(ast_context, call.expr); ok && parameter_ok {
-				#partial switch v in symbol.value {
-				case SymbolProcedureValue:
-					if len(v.arg_types) <= parameter_index {
-						return {}, false
-					}
-
-					arg := v.arg_types[parameter_index]
-					type := arg.type
-					if type == nil {
-						type = arg.default_value
-					}
-
-					return resolve_type_expression(ast_context, type)
-				case SymbolEnumValue:
-					return symbol, true
-				case SymbolStructValue:
-					if v.poly != nil {
-						if type, ok := get_field_list_type_at_index(v.poly.list, parameter_index); ok {
-							return resolve_type_expression(ast_context, type)
-						}
-					}
-				case SymbolUnionValue:
-					if v.poly != nil {
-						if type, ok := get_field_list_type_at_index(v.poly.list, parameter_index); ok {
-							return resolve_type_expression(ast_context, type)
-						}
-					}
-				}
-			}
-		}
-	}
-
-	if position_context.struct_type != nil {
-		st := position_context.struct_type
-		if position_in_node(st, position_context.position) {
-			if index, ok := find_position_in_field_list(position_context, st.poly_params); ok {
-				if type, ok := get_field_list_type_at_index(st.poly_params.list, index); ok {
-					return resolve_type_expression(ast_context, type)
-				}
-			}
-		}
-	}
-
-	if position_context.union_type != nil {
-		ut := position_context.union_type
-		if position_in_node(ut, position_context.position) {
-			if index, ok := find_position_in_field_list(position_context, ut.poly_params); ok {
-				if type, ok := get_field_list_type_at_index(ut.poly_params.list, index); ok {
-					return resolve_type_expression(ast_context, type)
-				}
-			}
-		}
-	}
-
-	if position_context.assign != nil && len(position_context.assign.lhs) == len(position_context.assign.rhs) {
-		for _, i in position_context.assign.lhs {
-			if position_in_node(position_context.assign.rhs[i], position_context.position) {
-				if symbol, ok := resolve_type_expression(ast_context, position_context.assign.lhs[i]); ok {
-					return symbol, ok
-				}
-			}
-		}
-	}
-
-	if position_context.comp_lit != nil && position_context.parent_comp_lit != nil {
-		if symbol, ok := resolve_comp_literal(ast_context, position_context); ok {
-			return resolve_implicit_selector_comp_literal(ast_context, position_context, symbol)
-		}
-	}
-
-	if position_context.value_decl != nil && position_context.value_decl.type != nil {
-		if symbol, ok := resolve_type_expression(ast_context, position_context.value_decl.type); ok {
-			if !ok {
-				return {}, false
-			}
-			if position_context.parent_comp_lit != nil && position_context.field_value != nil {
-				return resolve_implicit_selector_comp_literal(ast_context, position_context, symbol)
-			}
-		}
-	}
-
-	if position_context.switch_stmt != nil {
-		ast_context.use_locals = true
-		if position_in_node(position_context.switch_stmt.cond, position_context.position) {
-			if symbol, ok := resolve_type_expression(ast_context, position_context.switch_stmt.cond); ok {
-				return symbol, ok
-			}
-		}
-		if body, ok := position_context.switch_stmt.body.derived.(^ast.Block_Stmt); ok {
-			for stmt in body.stmts {
-				if cc, ok := stmt.derived.(^ast.Case_Clause); ok {
-					for item in cc.list {
-						if position_in_node(item, position_context.position) {
-							if symbol, ok := resolve_type_expression(ast_context, position_context.switch_stmt.cond);
-							   ok {
-								return symbol, ok
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
-	if position_context.index != nil {
-		symbol: Symbol
-		ok := false
-		if position_context.previous_index != nil {
-			symbol, ok = resolve_type_expression(ast_context, position_context.previous_index)
-			if !ok {
-				return {}, false
-			}
-		} else {
-			symbol, ok = resolve_type_expression(ast_context, position_context.index.expr)
-			if !ok {
-				return {}, false
-			}
-		}
-
-		#partial switch value in symbol.value {
-		case SymbolFixedArrayValue:
-			return resolve_type_expression(ast_context, value.len)
-		case SymbolMapValue:
-			return resolve_type_expression(ast_context, value.key)
-		}
-	}
-
-	if position_context.returns != nil && position_context.function != nil {
-		return_index: int
-
-		if position_context.returns.results == nil {
-			return {}, false
-		}
-
-		for result, i in position_context.returns.results {
-			if position_in_node(result, position_context.position) {
-				return_index = i
-				break
-			}
-		}
-
-		if position_context.function.type == nil {
-			return {}, false
-		}
-
-		if position_context.function.type.results == nil {
-			return {}, false
-		}
-
-		if len(position_context.function.type.results.list) > return_index {
-			current_symbol, ok := resolve_type_expression(
-				ast_context,
-				position_context.function.type.results.list[return_index].type,
-			)
-			if !ok {
-				return {}, false
-			}
-			if position_context.parent_comp_lit != nil && position_context.field_value != nil {
-				return resolve_implicit_selector_comp_literal(ast_context, position_context, current_symbol)
-			}
-			return current_symbol, ok
-		}
-	}
-
-	if position_context.value_decl != nil {
-		if symbol, ok := resolve_type_expression(ast_context, position_context.value_decl.type); ok {
-			return symbol, ok
-		}
-	}
-
-	return {}, false
+	return result.symbol, true
 }
 
 resolve_symbol_return :: proc(ast_context: ^AstContext, symbol: Symbol, ok := true) -> (Symbol, bool) {
@@ -3820,25 +4413,9 @@ resolve_unresolved_symbol :: proc(ast_context: ^AstContext, symbol: ^Symbol) -> 
 
 // Resolves the location of the underlying type of the identifier
 resolve_location_type_identifier :: proc(ast_context: ^AstContext, node: ast.Ident) -> (Symbol, bool) {
-	// TODO: Will also likely need to add more cases here as they come up
 	if local, ok := get_local(ast_context^, node); ok {
-		#partial switch n in local.rhs.derived {
-		case ^ast.Ident:
-			return resolve_location_identifier(ast_context, n^)
-		case ^ast.Basic_Lit:
-			return {}, true
-		case ^ast.Array_Type:
-			return resolve_location_type_expression(ast_context, n.elem)
-		case ^ast.Dynamic_Array_Type:
-			return resolve_location_type_expression(ast_context, n.elem)
-		case ^ast.Selector_Expr:
-			return resolve_selector_expression(ast_context, n)
-		case ^ast.Pointer_Type:
-			return resolve_location_type_expression(ast_context, n.elem)
-		case ^ast.Unary_Expr:
-			return resolve_location_type_expression(ast_context, n.expr)
-		case ^ast.Type_Cast:
-			return resolve_location_type_expression(ast_context, n.type)
+		if symbol, ok, handled := resolve_location_type_dispatch(ast_context, local.rhs, true, true); handled {
+			return symbol, ok
 		}
 	} else if global, ok := ast_context.globals[node.name]; ok {
 		// Ideally we'd have a way to extract the full symbol of a global, but for now
@@ -4044,6 +4621,7 @@ resolve_location_implicit_selector :: proc(
 
 	set_ast_package_set_scoped(ast_context, ast_context.document_package)
 
+	position_context.implicit_selector_expr = implicit_selector
 	symbol, ok = resolve_implicit_selector(ast_context, position_context)
 	if !ok do return {}, false
 
@@ -4126,6 +4704,68 @@ resolve_container_allocator_location :: proc(ast_context: ^AstContext, container
 	return {}, false
 }
 
+is_offset_of_call :: proc(ast_context: ^AstContext, call: ^ast.Call_Expr) -> bool {
+	if call == nil || len(call.args) != 2 {
+		return false
+	}
+
+	ident, ok := call.expr.derived.(^ast.Ident)
+	if !ok || ident.name != "offset_of" {
+		return false
+	}
+
+	symbol, found := resolve_location_identifier(ast_context, ident^)
+	return found && symbol.pkg == "$builtin"
+}
+
+resolve_offset_of_field :: proc(ast_context: ^AstContext, call: ^ast.Call_Expr) -> (symbol: Symbol, ok: bool) {
+	if !is_offset_of_call(ast_context, call) {
+		return {}, false
+	}
+
+	member, member_ok := call.args[1].derived.(^ast.Ident)
+	if !member_ok {
+		return {}, false
+	}
+
+	type_symbol, type_ok := resolve_type_expression(ast_context, call.args[0])
+	if !type_ok {
+		return {}, false
+	}
+
+	#partial switch v in type_symbol.value {
+	case SymbolStructValue:
+		for name, i in v.names {
+			if strings.compare(name, member.name) != 0 {
+				continue
+			}
+
+			symbol = type_symbol
+			if v.from_usings[i] != -1 || symbol_struct_value_has_objc_ivar(v, i) {
+				symbol.uri = common.create_uri(v.types[i].pos.file, ast_context.allocator).uri
+			}
+			symbol.range = v.ranges[i]
+			symbol.type = .Field
+			symbol.name = name
+			return symbol, true
+		}
+	case SymbolBitFieldValue:
+		for name, i in v.names {
+			if strings.compare(name, member.name) != 0 {
+				continue
+			}
+
+			symbol = type_symbol
+			symbol.range = v.ranges[i]
+			symbol.type = .Field
+			symbol.name = name
+			return symbol, true
+		}
+	}
+
+	return {}, false
+}
+
 resolve_location_selector :: proc(ast_context: ^AstContext, selector_expr: ^ast.Node) -> (symbol: Symbol, ok: bool) {
 	reset_ast_context(ast_context)
 
@@ -4196,7 +4836,7 @@ resolve_symbol_selector :: proc(
 			}
 		}
 	case SymbolPackageValue:
-		if pkg, ok := lookup(field, symbol.pkg, symbol.uri); ok {
+		if pkg, ok := lookup(field, symbol.pkg, ast_context.fullpath); ok {
 			symbol.range = pkg.range
 			symbol.uri = pkg.uri
 		} else {
@@ -4247,11 +4887,12 @@ resolve_first_symbol_from_binary_expression :: proc(
 			if s, ok := resolve_type_identifier(ast_context, ident^); ok {
 				return s, ok
 			}
-		} else if _, ok := binary.left.derived.(^ast.Binary_Expr); ok {
-			if s, ok := resolve_first_symbol_from_binary_expression(ast_context, cast(^ast.Binary_Expr)binary.left);
-			   ok {
+		} else if expr, ok := binary.left.derived.(^ast.Binary_Expr); ok {
+			if s, ok := resolve_first_symbol_from_binary_expression(ast_context, expr); ok {
 				return s, ok
 			}
+		} else if s, ok := resolve_value_type_expression(ast_context, binary.left); ok {
+			return s, ok
 		}
 	}
 
@@ -4260,11 +4901,12 @@ resolve_first_symbol_from_binary_expression :: proc(
 			if s, ok := resolve_type_identifier(ast_context, ident^); ok {
 				return s, ok
 			}
-		} else if _, ok := binary.right.derived.(^ast.Binary_Expr); ok {
-			if s, ok := resolve_first_symbol_from_binary_expression(ast_context, cast(^ast.Binary_Expr)binary.right);
-			   ok {
+		} else if expr, ok := binary.right.derived.(^ast.Binary_Expr); ok {
+			if s, ok := resolve_first_symbol_from_binary_expression(ast_context, expr); ok {
 				return s, ok
 			}
+		} else if s, ok := resolve_value_type_expression(ast_context, binary.right); ok {
+			return s, ok
 		}
 	}
 
@@ -4295,14 +4937,14 @@ resolve_binary_expression :: proc(ast_context: ^AstContext, binary: ^ast.Binary_
 		symbol_a, ok_a = resolve_binary_expression(ast_context, expr)
 	} else {
 		ast_context.use_locals = true
-		symbol_a, ok_a = resolve_type_expression(ast_context, binary.left)
+		symbol_a, ok_a = resolve_operand_type(ast_context, binary.left)
 	}
 
 	if expr, ok := binary.right.derived.(^ast.Binary_Expr); ok {
 		symbol_b, ok_b = resolve_binary_expression(ast_context, expr)
 	} else {
 		ast_context.use_locals = true
-		symbol_b, ok_b = resolve_type_expression(ast_context, binary.right)
+		symbol_b, ok_b = resolve_operand_type(ast_context, binary.right)
 	}
 
 	if symbol, ok := symbol_a.value.(SymbolProcedureValue); ok && len(symbol.return_types) > 0 {
@@ -4903,31 +5545,21 @@ make_symbol_enum_from_ast :: proc(
 }
 
 get_enum_field_name_range_value :: proc(n: ^ast.Expr, document_text: string) -> (string, common.Range, ^ast.Expr) {
-	if ident, ok := n.derived.(^ast.Ident); ok {
-		return ident.name, common.get_token_range(ident, document_text), nil
+	name, ident, value, ok := enum_field_parts(n)
+	if !ok || ident == nil {
+		return "", {}, nil
 	}
-	if field, ok := n.derived.(^ast.Field_Value); ok {
-		if ident, ok := field.field.derived.(^ast.Ident); ok {
-			return ident.name, common.get_token_range(ident, document_text), field.value
-		} else if binary, ok := field.field.derived.(^ast.Binary_Expr); ok {
-			return binary.left.derived.(^ast.Ident).name, common.get_token_range(binary, document_text), binary.right
+	if field_value, is_field_value := n.derived.(^ast.Field_Value); is_field_value {
+		if binary, is_binary := field_value.field.derived.(^ast.Binary_Expr); is_binary {
+			return name, common.get_token_range(binary, document_text), value
 		}
 	}
-	return "", {}, nil
+	return name, common.get_token_range(ident, document_text), value
 }
 
 get_enum_field_name :: proc(n: ^ast.Expr) -> ^ast.Ident {
-	if ident, ok := n.derived.(^ast.Ident); ok {
-		return ident
-	}
-	if field, ok := n.derived.(^ast.Field_Value); ok {
-		if ident, ok := field.field.derived.(^ast.Ident); ok {
-			return ident
-		} else if binary, ok := field.field.derived.(^ast.Binary_Expr); ok {
-			return binary.left.derived.(^ast.Ident)
-		}
-	}
-	return nil
+	_, ident, _, _ := enum_field_parts(n)
+	return ident
 }
 
 make_symbol_bitset_from_ast :: proc(
@@ -5107,7 +5739,7 @@ unwrap_enum :: proc(ast_context: ^AstContext, node: ^ast.Expr) -> (SymbolEnumVal
 		return {}, false, false
 	}
 
-	if enum_symbol, ok := resolve_type_expression(ast_context, node); ok {
+	if enum_symbol, ok := resolve_value_type_expression(ast_context, node); ok {
 		#partial switch value in enum_symbol.value {
 		case SymbolEnumValue:
 			return value, false, true
@@ -5169,7 +5801,7 @@ unwrap_super_enum :: proc(
 }
 
 unwrap_union :: proc(ast_context: ^AstContext, node: ^ast.Expr) -> (SymbolUnionValue, bool) {
-	if union_symbol, ok := resolve_type_expression(ast_context, node); ok {
+	if union_symbol, ok := resolve_value_type_expression(ast_context, node); ok {
 		if union_value, ok := union_symbol.value.(SymbolUnionValue); ok {
 			return union_value, true
 		}

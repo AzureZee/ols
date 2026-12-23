@@ -3,6 +3,7 @@ package server
 import "base:runtime"
 import "core:odin/ast"
 import "core:odin/tokenizer"
+import "core:slice"
 import "core:strings"
 
 import "src:common"
@@ -45,6 +46,21 @@ resolve_entire_file_cancellable :: proc(
 }
 
 @(private = "file")
+setup_file_resolve_context :: proc(
+	document: ^Document,
+	allocator: runtime.Allocator,
+	ast_context: ^AstContext,
+	position_context: ^DocumentPositionContext,
+) -> SymbolAndNodeMap {
+	ast_context^ = make_document_ast_context(document, allocator)
+	position_context.functions = make([dynamic]^ast.Proc_Lit, context.temp_allocator)
+	position_context.node_path = make([dynamic]^ast.Node, 0, context.temp_allocator)
+	get_globals(document.ast, ast_context)
+	ast_context^.current_package = ast_context^.document_package
+	return make(SymbolAndNodeMap, 10000, allocator)
+}
+
+@(private = "file")
 resolve_entire_file_internal :: proc(
 	document: ^Document,
 	should_cancel: ResolveCancelProc,
@@ -66,23 +82,9 @@ resolve_entire_file_internal :: proc(
 	}
 
 	cancelled := false
-	ast_context := make_ast_context(
-		document.ast,
-		document.imports,
-		document.package_name,
-		document.uri.uri,
-		document.fullpath,
-		allocator,
-	)
-
+	ast_context: AstContext
 	position_context: DocumentPositionContext
-	position_context.functions = make([dynamic]^ast.Proc_Lit, context.temp_allocator)
-
-	get_globals(document.ast, &ast_context)
-
-	ast_context.current_package = ast_context.document_package
-
-	symbols = make(SymbolAndNodeMap, 10000, allocator)
+	symbols = setup_file_resolve_context(document, allocator, &ast_context, &position_context)
 
 	for decl in document.ast.decls {
 		resolve_decl(
@@ -116,23 +118,9 @@ resolve_entire_file_for_references :: proc(
 ) -> (symbols: SymbolAndNodeMap) {
 	spall.trace(#procedure, document.fullpath)
 
-	ast_context := make_ast_context(
-		document.ast,
-		document.imports,
-		document.package_name,
-		document.uri.uri,
-		document.fullpath,
-		allocator,
-	)
-
+	ast_context: AstContext
 	position_context: DocumentPositionContext
-	position_context.functions = make([dynamic]^ast.Proc_Lit, context.temp_allocator)
-
-	get_globals(document.ast, &ast_context)
-
-	ast_context.current_package = ast_context.document_package
-
-	symbols = make(SymbolAndNodeMap, 10000, allocator)
+	symbols = setup_file_resolve_context(document, allocator, &ast_context, &position_context)
 
 	for decl in document.ast.decls {
 		resolve_decl(
@@ -283,6 +271,9 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 
 	spall.trace(#procedure)
 
+	append(&data.position_context.node_path, node)
+	defer pop(&data.position_context.node_path)
+
 	reset_ast_context(data.ast_context)
 
 	#partial switch n in node.derived {
@@ -321,6 +312,10 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 		data.position_context.implicit = true
 		data.position_context.implicit_selector_expr = n
 		data.position_context.position = n.pos.offset
+		data.position_context.implicit_selector_path = slice.clone(
+			data.position_context.node_path[:],
+			context.temp_allocator,
+		)
 		if data.target_name == "" || n.field.name == data.target_name {
 			if symbol, ok := resolve_location_implicit_selector(data.ast_context, data.position_context, n); ok {
 				data.symbols[cast(uintptr)node] = SymbolAndNode {
@@ -351,11 +346,7 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 				}
 			}
 
-			#partial switch v in n.expr.derived {
-			// TODO: Should there be more here?
-			case ^ast.Selector_Expr, ^ast.Index_Expr, ^ast.Ident, ^ast.Paren_Expr, ^ast.Call_Expr:
-				resolve_node(n.expr, data)
-			}
+			resolve_node(n.expr, data)
 		} else {
 			if symbol, ok := resolve_type_expression(data.ast_context, &n.node); ok {
 				data.symbols[cast(uintptr)node] = SymbolAndNode {
@@ -521,8 +512,24 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 
 		data.ast_context.call = old_call
 
-		for arg in n.args {
+		is_offset_of := is_offset_of_call(data.ast_context, n)
+
+		for arg, i in n.args {
 			data.position_context.position = arg.pos.offset
+
+			if is_offset_of && i == 1 && data.flag == .Field {
+				if member, ok := arg.derived.(^ast.Ident); ok &&
+				   (data.target_name == "" || member.name == data.target_name) {
+					if symbol, ok := resolve_offset_of_field(data.ast_context, n); ok {
+						data.symbols[cast(uintptr)arg] = SymbolAndNode {
+							node   = member,
+							symbol = symbol,
+						}
+					}
+				}
+				continue
+			}
+
 			resolve_node(arg, data)
 		}
 	case ^ast.Index_Expr:
