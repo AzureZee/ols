@@ -4,6 +4,7 @@ import "core:log"
 import "core:odin/ast"
 import "core:odin/parser"
 import "core:odin/tokenizer"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -55,6 +56,7 @@ DocumentPositionContext :: struct {
 	assign:                 ^ast.Assign_Stmt, //used for completion
 	switch_stmt:            ^ast.Switch_Stmt, //used for completion
 	switch_type_stmt:       ^ast.Type_Switch_Stmt, //used for completion
+	tag_stmt:               ^ast.Tag_Stmt, //used for directive completion
 	case_clause:            ^ast.Case_Clause, //used for completion
 	value_decl:             ^ast.Value_Decl, //used for completion
 	implicit_selector_expr: ^ast.Implicit_Selector_Expr,
@@ -65,6 +67,8 @@ DocumentPositionContext :: struct {
 	type_cast:              ^ast.Type_Cast,
 	call_commas:            []int,
 	directive:              ^ast.Basic_Directive,
+	node_path:              [dynamic]^ast.Node,
+	implicit_selector_path: []^ast.Node,
 }
 
 
@@ -127,6 +131,7 @@ get_document_position_context :: proc(
 	position_context.functions = make([dynamic]^ast.Proc_Lit, context.temp_allocator)
 	position_context.calls = make([dynamic]^ast.Call_Expr, context.temp_allocator)
 	position_context.selector_calls = make([dynamic]^ast.Selector_Call_Expr, context.temp_allocator)
+	position_context.node_path = make([dynamic]^ast.Node, 0, context.temp_allocator)
 
 	absolute_position, ok := common.get_absolute_position(position, document.text)
 
@@ -179,6 +184,25 @@ get_document_position_context :: proc(
 	}
 
 	return position_context, true
+}
+
+@(private = "file")
+init_position_parser :: proc(
+	p: ^parser.Parser,
+	position_context: ^DocumentPositionContext,
+	position: common.Position,
+	src: string,
+	line_offset, begin_offset: int,
+) {
+	tokenizer.init(&p.tok, src, position_context.file.fullpath, common.parser_warning_handler)
+	p.tok.ch = ' '
+	p.tok.line_count = position.line + 1
+	p.tok.line_offset = line_offset
+	p.tok.offset = begin_offset
+	p.tok.read_offset = begin_offset
+	tokenizer.advance_rune(&p.tok)
+	if p.tok.ch == utf8.RUNE_BOM do tokenizer.advance_rune(&p.tok)
+	parser.advance_token(p)
 }
 
 //terrible fallback code
@@ -325,21 +349,7 @@ fallback_position_context_completion :: proc(
 		file  = &position_context.file,
 	}
 
-	tokenizer.init(&p.tok, str, position_context.file.fullpath, common.parser_warning_handler)
-
-	p.tok.ch = ' '
-	p.tok.line_count = position.line + 1
-	p.tok.line_offset = line_offset
-	p.tok.offset = begin_offset
-	p.tok.read_offset = begin_offset
-
-	tokenizer.advance_rune(&p.tok)
-
-	if p.tok.ch == utf8.RUNE_BOM {
-		tokenizer.advance_rune(&p.tok)
-	}
-
-	parser.advance_token(&p)
+	init_position_parser(&p, position_context, position, str, line_offset, begin_offset)
 
 	context.allocator = context.temp_allocator
 
@@ -355,6 +365,9 @@ fallback_position_context_completion :: proc(
 		position_context.implicit_selector_expr = s
 	} else if s, ok := e.derived.(^ast.Tag_Expr); ok {
 		position_context.tag = s.expr
+	} else if directive, ok := e.derived.(^ast.Basic_Directive); ok {
+		position_context.directive = directive
+		position_context.tag = e
 	} else if bad_expr, ok := e.derived.(^ast.Bad_Expr); ok {
 		//this is most likely because of use of 'in', 'context', etc.
 		//try to go back one dot.
@@ -366,26 +379,7 @@ fallback_position_context_completion :: proc(
 			return
 		}
 
-		tokenizer.init(
-			&p.tok,
-			position_context.file.src[0:last_dot],
-			position_context.file.fullpath,
-			common.parser_warning_handler,
-		)
-
-		p.tok.ch = ' '
-		p.tok.line_count = position.line + 1
-		p.tok.line_offset = line_offset
-		p.tok.offset = begin_offset
-		p.tok.read_offset = begin_offset
-
-		tokenizer.advance_rune(&p.tok)
-
-		if p.tok.ch == utf8.RUNE_BOM {
-			tokenizer.advance_rune(&p.tok)
-		}
-
-		parser.advance_token(&p)
+		init_position_parser(&p, position_context, position, position_context.file.src[0:last_dot], line_offset, begin_offset)
 
 		e := parser.parse_expr(&p, true)
 
@@ -612,6 +606,9 @@ get_document_position_node :: proc(node: ^ast.Node, position_context: ^DocumentP
 		return
 	}
 
+	append(&position_context.node_path, node)
+	defer pop(&position_context.node_path)
+
 	#partial switch n in node.derived {
 	case ^ast.Bad_Expr:
 	case ^ast.Ident:
@@ -763,6 +760,7 @@ get_document_position_node :: proc(node: ^ast.Node, position_context: ^DocumentP
 		get_document_position(n.expr, position_context)
 	case ^ast.Tag_Stmt:
 		r := n
+		position_context.tag_stmt = n
 		get_document_position(r.stmt, position_context)
 	case ^ast.Assign_Stmt:
 		position_context.assign = n
@@ -913,6 +911,10 @@ get_document_position_node :: proc(node: ^ast.Node, position_context: ^DocumentP
 	case ^ast.Implicit_Selector_Expr:
 		position_context.implicit = true
 		position_context.implicit_selector_expr = n
+		position_context.implicit_selector_path = slice.clone(
+			position_context.node_path[:],
+			context.temp_allocator,
+		)
 		get_document_position(n.field, position_context)
 	case ^ast.Or_Else_Expr:
 		get_document_position(n.x, position_context)

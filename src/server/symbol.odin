@@ -29,6 +29,7 @@ SymbolStructValue :: struct {
 	names:             []string,
 	ranges:            []common.Range,
 	types:             []^ast.Expr,
+	field_flags:       []ast.Field_Flags,
 	usings:            []int,
 	from_usings:       []int,
 	unexpanded_usings: []int,
@@ -176,9 +177,9 @@ SymbolMapValue :: struct {
 }
 
 SymbolMatrixValue :: struct {
-	x:    ^ast.Expr,
-	y:    ^ast.Expr,
-	expr: ^ast.Expr,
+	x:            ^ast.Expr,
+	y:            ^ast.Expr,
+	expr:         ^ast.Expr,
 }
 
 SymbolPolyTypeValue :: struct {
@@ -257,6 +258,29 @@ Symbol :: struct {
 	value_expr:  ^ast.Expr,
 }
 
+@(private = "package")
+symbol_is_untyped :: proc(symbol: Symbol) -> bool {
+	#partial switch _ in symbol.value {
+	case SymbolUntypedValue:
+		return true
+	}
+	return false
+}
+
+@(private = "package")
+symbol_is_compound :: proc(symbol: Symbol) -> bool {
+	#partial switch _ in symbol.value {
+	case SymbolSliceValue,
+	     SymbolFixedArrayValue,
+	     SymbolDynamicArrayValue,
+	     SymbolMapValue,
+	     SymbolMultiPointerValue,
+	     SymbolMatrixValue:
+		return true
+	}
+	return false
+}
+
 SymbolType :: enum {
 	Function      = 3,
 	Field         = 5,
@@ -277,6 +301,7 @@ SymbolStructValueBuilder :: struct {
 	symbol:            Symbol,
 	names:             [dynamic]string,
 	types:             [dynamic]^ast.Expr,
+	field_flags:       [dynamic]ast.Field_Flags,
 	args:              [dynamic]^ast.Expr, //The arguments in the call expression for poly
 	ranges:            [dynamic]common.Range,
 	docs:              [dynamic]^ast.Comment_Group,
@@ -300,10 +325,12 @@ SymbolStructValueBuilder :: struct {
 	tags:              SymbolStructTags,
 }
 
-symbol_struct_value_builder_make_none :: proc(allocator := context.allocator) -> SymbolStructValueBuilder {
+@(private = "file")
+symbol_struct_value_builder_make_empty :: proc(allocator := context.allocator) -> SymbolStructValueBuilder {
 	return SymbolStructValueBuilder {
 		names = make([dynamic]string, allocator),
 		types = make([dynamic]^ast.Expr, allocator),
+		field_flags = make([dynamic]ast.Field_Flags, allocator),
 		args = make([dynamic]^ast.Expr, allocator),
 		ranges = make([dynamic]common.Range, allocator),
 		docs = make([dynamic]^ast.Comment_Group, allocator),
@@ -319,27 +346,17 @@ symbol_struct_value_builder_make_none :: proc(allocator := context.allocator) ->
 	}
 }
 
+symbol_struct_value_builder_make_none :: proc(allocator := context.allocator) -> SymbolStructValueBuilder {
+	return symbol_struct_value_builder_make_empty(allocator)
+}
+
 symbol_struct_value_builder_make_symbol :: proc(
 	symbol: Symbol,
 	allocator := context.allocator,
 ) -> SymbolStructValueBuilder {
-	return SymbolStructValueBuilder {
-		symbol = symbol,
-		names = make([dynamic]string, allocator),
-		types = make([dynamic]^ast.Expr, allocator),
-		args = make([dynamic]^ast.Expr, allocator),
-		ranges = make([dynamic]common.Range, allocator),
-		docs = make([dynamic]^ast.Comment_Group, allocator),
-		comments = make([dynamic]^ast.Comment_Group, allocator),
-		usings = make([dynamic]int, allocator),
-		from_usings = make([dynamic]int, allocator),
-		unexpanded_usings = make([dynamic]int, allocator),
-		objc_ivars = make([dynamic]int, allocator),
-		poly_names = make([dynamic]string, allocator),
-		backing_types = make(map[int]^ast.Expr, allocator),
-		bit_sizes = make(map[int]^ast.Expr, allocator),
-		where_clauses = make([dynamic]^ast.Expr, allocator),
-	}
+	builder := symbol_struct_value_builder_make_empty(allocator)
+	builder.symbol = symbol
+	return builder
 }
 
 symbol_struct_value_builder_make_symbol_symbol_struct_value :: proc(
@@ -351,6 +368,7 @@ symbol_struct_value_builder_make_symbol_symbol_struct_value :: proc(
 		symbol = symbol,
 		names = slice.to_dynamic(v.names, allocator),
 		types = slice.to_dynamic(v.types, allocator),
+		field_flags = slice.to_dynamic(v.field_flags, allocator),
 		args = slice.to_dynamic(v.args, allocator),
 		ranges = slice.to_dynamic(v.ranges, allocator),
 		docs = slice.to_dynamic(v.docs, allocator),
@@ -386,6 +404,7 @@ to_symbol_struct_value :: proc(b: SymbolStructValueBuilder) -> SymbolStructValue
 	return SymbolStructValue {
 		names = b.names[:],
 		types = b.types[:],
+		field_flags = b.field_flags[:],
 		ranges = b.ranges[:],
 		args = b.args[:],
 		docs = b.docs[:],
@@ -423,6 +442,7 @@ write_struct_type :: proc(
 				}
 
 				append(&b.names, identifier.name)
+				append(&b.field_flags, field.flags)
 				if v.poly_params != nil {
 					append(&b.types, clone_type(field.type, ast_context.allocator, nil))
 				} else {
@@ -485,8 +505,13 @@ write_symbol_struct_value :: proc(
 	base_using_index: int,
 ) {
 	base_index := len(b.names)
-	for name in v.names {
+	for name, i in v.names {
 		append(&b.names, name)
+		if i < len(v.field_flags) {
+			append(&b.field_flags, v.field_flags[i])
+		} else {
+			append(&b.field_flags, {})
+		}
 	}
 	for type in v.types {
 		append(&b.types, type)
@@ -537,6 +562,7 @@ write_symbol_bitfield_value :: proc(
 	base_index := len(b.names)
 	for name, i in v.names {
 		append(&b.names, name)
+		append(&b.field_flags, {})
 		append(&b.from_usings, base_using_index)
 	}
 	for type in v.types {
@@ -566,25 +592,36 @@ expand_usings :: proc(ast_context: ^AstContext, b: ^SymbolStructValueBuilder) {
 		u := pop_front(&b.unexpanded_usings)
 
 		field_expr := b.types[u]
-		pkg := get_package_from_node(field_expr.expr_base)
-		set_ast_package_set_scoped(ast_context, pkg)
-
-
 		if field_expr == nil {
 			continue
 		}
 
+		pkg := get_package_from_node(field_expr.expr_base)
+		set_ast_package_set_scoped(ast_context, pkg)
+
 		append(&b.usings, u)
 
-		derived := field_expr.derived
-		if param, ok := derived.(^ast.Paren_Expr); ok {
-			derived = param.expr.derived
+		type_expr := field_expr
+		for type_expr != nil {
+			if param, ok := type_expr.derived.(^ast.Paren_Expr); ok {
+				type_expr = param.expr
+				continue
+			}
+			if ptr, ok := type_expr.derived.(^ast.Pointer_Type); ok {
+				type_expr = ptr.elem
+				continue
+			}
+			if helper, ok := type_expr.derived.(^ast.Helper_Type); ok {
+				type_expr = helper.type
+				continue
+			}
+			break
+		}
+		if type_expr == nil {
+			continue
 		}
 
-		if ptr, ok := derived.(^ast.Pointer_Type); ok {
-			(ptr.elem != nil) or_continue
-			derived = ptr.elem.derived
-		}
+		derived := type_expr.derived
 
 		#partial switch n in derived {
 		case ^ast.Ident:
@@ -611,7 +648,7 @@ expand_usings :: proc(ast_context: ^AstContext, b: ^SymbolStructValueBuilder) {
 		case ^ast.Struct_Type:
 			write_struct_type(ast_context, b, n, {}, u)
 		case ^ast.Bit_Field_Type:
-			if symbol, ok := resolve_type_expression(ast_context, field_expr); ok {
+			if symbol, ok := resolve_type_expression(ast_context, type_expr); ok {
 				if v, ok := symbol.value.(SymbolBitFieldValue); ok {
 					write_symbol_bitfield_value(ast_context, b, v, u)
 				}
@@ -683,6 +720,7 @@ append_objc_ivars :: proc(
 
 					append(&b.objc_ivars, len(b.names))
 					append(&b.names, ivar_name)
+					append(&b.field_flags, {})
 					append(&b.types, ivar.types[i])
 					append(&b.ranges, ivar.ranges[i])
 					append(&b.docs, ivar.docs[i])
@@ -756,6 +794,7 @@ expand_objc :: proc(ast_context: ^AstContext, b: ^SymbolStructValueBuilder) {
 				}
 
 				append(&b.names, function.logical_name)
+				append(&b.field_flags, {})
 				append(&b.types, selector)
 				append(&b.ranges, obj_struct.ranges[i])
 				append(&b.docs, nil)
@@ -876,6 +915,7 @@ free_symbol :: proc(symbol: Symbol, allocator: mem.Allocator) {
 		free_ast(v.where_clauses, allocator)
 	case SymbolStructValue:
 		delete(v.names, allocator)
+		delete(v.field_flags, allocator)
 		delete(v.ranges, allocator)
 		free_ast(v.types, allocator)
 		delete(v.usings, allocator)

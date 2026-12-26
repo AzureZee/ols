@@ -29,11 +29,28 @@ U9 :: union #align(16) { ^int }
 U10 :: union #align(16) { [9]u8 }
 U12 :: union #align(2) { u64, u8 }
 U11 :: union { []int }
+URaw :: union { rawptr }
 Enums :: struct { e: E3, s: Small, bs: bit_set[E3], bs2: bit_set[E10], bs3: bit_set[0..<33], bs4: bit_set['a'..='z'], bs5: bit_set[E3; u32] }
 Mats :: struct { a: matrix[3, 3]f32, b: matrix[4, 4]f64, c: matrix[2, 3]f32 }
 Simd :: struct { a: #simd[4]f32, b: #simd[8]f32, c: #simd[2]f64 }
 FixDyn :: struct { a: [dynamic; 4]u8, b: [dynamic; 3]u64 }
 Soa :: struct { a: #soa[]V3, b: #soa[4]V3, c: #soa[dynamic]V3 }
+SoaFixedCap :: struct { a: #soa[dynamic; 4]V3 }
+P :: struct { #soa_split pos: V3, w: f32 }
+NestedSplit :: struct { #soa_split inner: P, z: u8 }
+ArrSplit :: struct { #soa_split a: [4]f32, b: u8 }
+SoaSplit :: struct { a: #soa[4]P }
+SoaSplitArr :: struct { a: #soa[4]ArrSplit }
+SoaSplitNested :: struct { a: #soa[4]NestedSplit }
+SoaSplitSlice :: struct { a: #soa[]P }
+SoaSplitDyn :: struct { a: #soa[dynamic]P }
+SoaArray3 :: struct { a: #soa[4][3]f32 }
+BigElem :: struct { a: [1024]u32, b: [1024]u32 }
+SoaBigElem :: struct { x: #soa[2]BigElem }
+BigArr :: struct { p: [1024]u32, q: [1024]u32 }
+BigElem3 :: struct { #soa_split a: [2]BigArr, b: u8 }
+SoaBigSplit :: struct { x: #soa[2]BigElem3 }
+MCol :: #column_major matrix[2, 3]f32
 V3 :: struct { x, y, z: f32 }
 BF :: bit_field u32 { a: u8 | 3, b: u16 | 9 }
 WithBF :: struct { a: u8, bf: BF }
@@ -43,7 +60,8 @@ Distinct :: distinct Basic
 Alias :: [4]Basic
 Small :: enum u8 { A, B }
 SizeOf :: struct { a: [size_of(Basic)]u8 }
-UsingS :: struct { using base: Basic, extra: u32 }`
+UsingS :: struct { using base: Basic, extra: u32 }
+EnumExplicit :: struct { bs: bit_set[E2], arr: #sparse[E2]u8, arr3: #sparse[E3Exp]u8, bs3: bit_set[E3Exp] }`
 
 @(private = "file")
 LAYOUT_HEADER :: `package test
@@ -51,6 +69,9 @@ LAYOUT_HEADER :: `package test
 N :: 5
 E3 :: enum { A, B, C }
 E10 :: enum { A = 10, B = 20 }
+E1 :: enum { A = 1, B }
+E2 :: enum { X = int(E1.B) + 2, Y, Z = 1 << 3 }
+E3Exp :: enum { P = 2 * len([?]u8{ 0 }), Q }
 Maybe :: union($T: typeid) { T }
 `
 
@@ -188,18 +209,53 @@ hover_layout_u11 :: proc(t: ^testing.T) {
 }
 
 @(test)
+hover_layout_uraw :: proc(t: ^testing.T) {
+	expect_type_layout(t, "URaw", "size=8, align=8")
+}
+
+@(test)
 hover_layout_enums :: proc(t: ^testing.T) {
 	expect_type_layout(t, "Enums", "size=32, align=8")
 }
 
 @(test)
 hover_layout_mats :: proc(t: ^testing.T) {
-	expect_type_layout(t, "Mats", "size=192, align=8")
+	expect_type_layout(t, "Mats", "size=208, align=16")
+}
+
+@(test)
+hover_layout_matrix_major_order :: proc(t: ^testing.T) {
+	expect_type_layout(t, "MCol", "size=24, align=8")
 }
 
 @(test)
 hover_layout_simd :: proc(t: ^testing.T) {
-	expect_type_layout(t, "Simd", "size=64, align=16")
+	expect_type_layout(t, "Simd", "size=96, align=32")
+}
+
+@(test)
+hover_layout_soa_fixed_capacity :: proc(t: ^testing.T) {
+	expect_type_layout(t, "SoaFixedCap", "size=56, align=8")
+}
+
+@(test)
+hover_layout_soa_split :: proc(t: ^testing.T) {
+	expect_type_layout(t, "SoaSplit", "size=64, align=4")
+	expect_type_layout(t, "SoaSplitArr", "size=68, align=4")
+	expect_type_layout(t, "SoaSplitNested", "size=68, align=4")
+	expect_type_layout(t, "SoaSplitSlice", "size=40, align=8")
+	expect_type_layout(t, "SoaSplitDyn", "size=64, align=8")
+}
+
+@(test)
+hover_layout_soa_array_element :: proc(t: ^testing.T) {
+	expect_type_layout(t, "SoaArray3", "size=48, align=4")
+}
+
+@(test)
+hover_layout_soa_stagger :: proc(t: ^testing.T) {
+	expect_type_layout(t, "SoaBigElem", "size=16512, align=4")
+	expect_type_layout(t, "SoaBigSplit", "size=32900, align=4")
 }
 
 @(test)
@@ -255,6 +311,11 @@ hover_layout_sizeof :: proc(t: ^testing.T) {
 @(test)
 hover_layout_usings :: proc(t: ^testing.T) {
 	expect_type_layout(t, "UsingS", "size=32, align=8")
+}
+
+@(test)
+hover_layout_enum_explicit_values :: proc(t: ^testing.T) {
+	expect_type_layout(t, "EnumExplicit", "size=9, align=1")
 }
 
 @(test)
@@ -321,6 +382,34 @@ hover_layout_field_comment_kept :: proc(t: ^testing.T) {
 		&source,
 		"test.Basic :: struct { // size=16, align=8, padding=7\n\ta:         u8,  // size=1, offset=0 (+7 padding) // the a\n\tlong_name: u64, // size=8, offset=8\n}",
 	)
+}
+
+@(test)
+hover_layout_foreign_package_soa_split :: proc(t: ^testing.T) {
+	packages := make([dynamic]test.Package, context.temp_allocator)
+	append(
+		&packages,
+		test.Package {
+			pkg = "pkg_a",
+			source = `package pkg_a
+			Vec :: struct { x, y, z: f32 }
+			P :: struct { #soa_split pos: Vec, w: f32 }
+			S :: struct { a: #soa[4]P, m: matrix[2, 3]f32 }
+			`,
+		},
+	)
+
+	source := test.Source {
+		main = `package test
+		import "pkg_a"
+		T{*} :: struct { s: pkg_a.S, m: pkg_a.Vec }
+		`,
+		packages = packages[:],
+	}
+	source.config.enable_hover_layout = true
+	// S: #soa[4]P is 64/4, m: matrix[2, 3]f32 is 24/8 (offset 64),
+	// Vec is 12/4 (offset 88), total 100 rounded to 8.
+	test.expect_hover_contains(t, &source, "size=104, align=8")
 }
 
 @(test)

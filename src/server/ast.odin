@@ -363,6 +363,27 @@ is_expr_basic_lit :: proc(expr: ^ast.Expr) -> bool {
 	return ok
 }
 
+@(private = "package")
+enum_field_parts :: proc(field: ^ast.Expr) -> (name: string, ident: ^ast.Ident, value: ^ast.Expr, ok: bool) {
+	if field == nil {
+		return "", nil, nil, false
+	}
+	#partial switch v in field.derived {
+	case ^ast.Ident:
+		return v.name, v, nil, true
+	case ^ast.Field_Value:
+		if id, is_ident := v.field.derived.(^ast.Ident); is_ident {
+			return id.name, id, v.value, true
+		}
+		if binary, is_binary := v.field.derived.(^ast.Binary_Expr); is_binary {
+			if id, is_ident := binary.left.derived.(^ast.Ident); is_ident {
+				return id.name, id, binary.right, true
+			}
+		}
+	}
+	return "", nil, nil, false
+}
+
 unwrap_attr_elem :: proc(elem: ^ast.Expr) -> (^ast.Ident, ^ast.Expr, bool) {
 	#partial switch v in elem.derived {
 	case ^ast.Field_Value:
@@ -1051,17 +1072,7 @@ node_equal_array :: proc(a, b: $A/[]^$T) -> bool {
 }
 
 node_equal_dynamic_array :: proc(a, b: $A/[dynamic]^$T) -> bool {
-	ret := true
-
-	if len(a) != len(b) {
-		return false
-	}
-
-	for elem, i in a {
-		ret &= node_equal(elem, b[i])
-	}
-
-	return ret
+	return node_equal_array(a[:], b[:])
 }
 
 node_equal_node :: proc(a, b: ^ast.Node) -> bool {
@@ -1536,6 +1547,20 @@ repeat :: proc(value: string, count: int, allocator := context.allocator) -> str
 	return strings.repeat(value, count, allocator)
 }
 
+@(private = "file")
+find_comment_index :: proc(comments: []^ast.Comment_Group, start_index, line: int, use_end_line: bool) -> int {
+	lo := max(start_index, 0)
+	if lo >= len(comments) do return -1
+	hi := len(comments)
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		comment_line := comments[mid].end.line if use_end_line else comments[mid].pos.line
+		if comment_line < line do lo = mid + 1
+		else do hi = mid
+	}
+	return lo
+}
+
 // Retrives the comment group from the specified line of the file
 // Returns the index where the comment was found
 get_file_comment :: proc(
@@ -1547,19 +1572,22 @@ get_file_comment :: proc(
 	^ast.Comment_Group,
 	int,
 ) {
-	// TODO: linear scan might be a bit slow for files with lots of comments?
-	for i := start_index; i < len(file.comments); i += 1 {
-		c := file.comments[i]
-		if c.pos.line == line {
-			for item, j in c.list {
-				comment := new_type(ast.Comment_Group, item.pos, parser.end_pos(item), allocator)
-				if j == len(c.list) - 1 {
-					comment.list = c.list[j:]
-				} else {
-					comment.list = c.list[j:j + 1]
-				}
-				return comment, i
+	comments := file.comments
+	lo := find_comment_index(comments[:], start_index, line, false)
+	if lo < 0 {
+		return nil, -1
+	}
+
+	for i := lo; i < len(comments) && comments[i].pos.line == line; i += 1 {
+		c := comments[i]
+		for item, j in c.list {
+			comment := new_type(ast.Comment_Group, item.pos, parser.end_pos(item), allocator)
+			if j == len(c.list) - 1 {
+				comment.list = c.list[j:]
+			} else {
+				comment.list = c.list[j:j + 1]
 			}
+			return comment, i
 		}
 	}
 	return nil, -1
@@ -1577,21 +1605,25 @@ get_file_doc :: proc(
 	^ast.Comment_Group,
 	int,
 ) {
-	for i := start_index; i < len(file.comments); i += 1 {
-		c := file.comments[i]
-		if c.end.line == end_line {
-			docs := new_type(ast.Comment_Group, c.pos, c.end, allocator)
-			if start_line != -1 {
-				for item, j in c.list {
-					if item.pos.line >= start_line {
-						docs.list = c.list[j:]
-						return docs, i
-					}
+	comments := file.comments
+	lo := find_comment_index(comments[:], start_index, end_line, true)
+	if lo < 0 {
+		return nil, -1
+	}
+
+	if lo < len(comments) && comments[lo].end.line == end_line {
+		c := comments[lo]
+		docs := new_type(ast.Comment_Group, c.pos, c.end, allocator)
+		if start_line != -1 {
+			for item, j in c.list {
+				if item.pos.line >= start_line {
+					docs.list = c.list[j:]
+					return docs, lo
 				}
 			}
-			docs.list = c.list
-			return docs, i
 		}
+		docs.list = c.list
+		return docs, lo
 	}
 	return nil, -1
 }
